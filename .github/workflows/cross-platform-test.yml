@@ -229,6 +229,7 @@ jobs:
         Copy-Item "PowerShell.MCP\bin\Release\net8.0\Ude.NetStandard.dll" -Destination $modulePath
         Copy-Item "Staging\PowerShell.MCP.psd1" -Destination $modulePath
         Copy-Item "Staging\PowerShell.MCP.psm1" -Destination $modulePath
+        Copy-Item "Staging\PowerShell.MCP.Format.ps1xml" -Destination $modulePath
         Copy-Item "PowerShell.MCP.Proxy\bin\Release\net9.0\${{ matrix.rid }}\publish\${{ matrix.exe }}" -Destination "$modulePath\bin\${{ matrix.rid }}"
 
         Write-Host "Module files:"
@@ -244,6 +245,7 @@ jobs:
         cp PowerShell.MCP/bin/Release/net8.0/Ude.NetStandard.dll "$MODULE_PATH/"
         cp Staging/PowerShell.MCP.psd1 "$MODULE_PATH/"
         cp Staging/PowerShell.MCP.psm1 "$MODULE_PATH/"
+        cp Staging/PowerShell.MCP.Format.ps1xml "$MODULE_PATH/"
         cp "PowerShell.MCP.Proxy/bin/Release/net9.0/${{ matrix.rid }}/publish/${{ matrix.exe }}" "$MODULE_PATH/bin/${{ matrix.rid }}/"
         chmod +x "$MODULE_PATH/bin/${{ matrix.rid }}/${{ matrix.exe }}"
 

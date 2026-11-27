@@ -186,8 +186,10 @@ if ('Dll' -in $Target) {
     # Copy manifest, script, and format files from Staging
     Copy-Item (Join-Path $stagingPath 'PowerShell.MCP.psd1') -Destination $OutputBase -Force
     Copy-Item (Join-Path $stagingPath 'PowerShell.MCP.psm1') -Destination $OutputBase -Force
+    Copy-Item (Join-Path $stagingPath 'PowerShell.MCP.Format.ps1xml') -Destination $OutputBase -Force
     Write-Host "  Copied: PowerShell.MCP.psd1" -ForegroundColor Green
     Write-Host "  Copied: PowerShell.MCP.psm1" -ForegroundColor Green
+    Write-Host "  Copied: PowerShell.MCP.Format.ps1xml" -ForegroundColor Green
 
     # Copy third-party license notices (LGPL-2.1 obligation for Ude.NetStandard)
     Copy-Item (Join-Path $PSScriptRoot 'THIRD_PARTY_NOTICES.md') -Destination $OutputBase -Force
@@ -326,6 +328,7 @@ if ('Dll' -in $Target) {
         'PowerShell.MCP.dll',
         'PowerShell.MCP.psd1',
         'PowerShell.MCP.psm1',
+        'PowerShell.MCP.Format.ps1xml',
         'Ude.NetStandard.dll',
         'THIRD_PARTY_NOTICES.md',
         'licenses\Ude.NetStandard\COPYING',
@@ -364,6 +367,7 @@ $allowedFiles = @(
     'PowerShell.MCP.dll',
     'PowerShell.MCP.psd1',
     'PowerShell.MCP.psm1',
+    'PowerShell.MCP.Format.ps1xml',
     'Ude.NetStandard.dll',
     'THIRD_PARTY_NOTICES.md'
 )

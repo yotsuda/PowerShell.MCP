@@ -537,6 +537,9 @@ public class ConsoleSessionManager
         {
             // Owned: {name}.{proxyPid}.{agentId}.{pwshPid}. Unowned pipes are
             // looked at by the discovery itself.
+            // TODO (feature/get-mcp-session): a dead console's status pipe,
+            // {name}-status.{pwshPid}, is not swept here and its socket stays
+            // behind. See StatusPipeServer.
             var segments = pipeName.Split('.');
             if (segments.Length < 4
                 || !int.TryParse(segments[1], out var proxyPid)

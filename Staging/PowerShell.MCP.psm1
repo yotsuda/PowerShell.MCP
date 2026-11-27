@@ -876,39 +876,9 @@ function Get-McpStatus {
         $proxyPid = [int]$segments[1]
         $agentId  = $segments[2]
 
-        # Determine client name by examining process path and parent chain
-        # Uses Get-Process Path and Parent properties (cross-platform, no Win32_Process)
-        try {
-            $proxyProcess = Get-Process -Id $proxyPid -ErrorAction SilentlyContinue
-            $currentProcess = $proxyProcess
-            for ($i = 0; $currentProcess -and $i -lt 5; $i++) {
-                $processName = $currentProcess.ProcessName.ToLower()
-                $processPath = $currentProcess.Path
-                # Claude Desktop and the Claude Code CLI are BOTH a process
-                # named 'claude' (Windows: claude.exe; macOS: Claude). Only the
-                # install path separates them — Desktop lives under
-                # ...\AnthropicClaude\... or /Applications/Claude.app/..., while
-                # the CLI is a standalone binary such as ~/.local/bin/claude.
-                # So the path test has to come first: with the name test
-                # leading, every Claude Code session was reported as
-                # 'Claude Desktop' once the CLI stopped being an npm/node
-                # install and became its own executable. The Microsoft Store
-                # version of Desktop runs from
-                # C:\Program Files\WindowsApps\Claude_<version>_<arch>__<id>\.
-                # (The Claude Code it bundles runs from its data folder,
-                # %LOCALAPPDATA%\Claude-Data\...\claude-code\, and is Claude
-                # Code.)
-                if ($processPath -match 'AnthropicClaude|Claude\.app|\\WindowsApps\\Claude_') { $clientName = 'Claude Desktop'; break }
-                elseif ($processName -eq 'claude' -or $processName -eq 'node' -or $processPath -match 'claude-code|claude_code') { $clientName = 'Claude Code'; break }
-                elseif ($processName -match '^code$|^code - insiders$') { $clientName = 'VS Code'; break }
-                elseif ($processName -match 'cursor') { $clientName = 'Cursor'; break }
-                $currentProcess = $currentProcess.Parent
-            }
-            if (-not $clientName -and $proxyProcess) { $clientName = $proxyProcess.ProcessName }
-        }
-        catch {
-            # Ignore errors in process lookup
-        }
+        # Claude Code / Claude Desktop / VS Code / Cursor, from the proxy and
+        # its parents; shared with Get-MCPSession (McpClientName.cs).
+        $clientName = [PowerShell.MCP.Services.McpClientName]::Resolve($proxyPid)
     }
 
     # Recorded when the owning proxy named the console, not read back from

@@ -1,0 +1,107 @@
+using PowerShell.MCP.Cmdlets;
+using PowerShell.MCP.Services;
+using Xunit;
+
+namespace PowerShell.MCP.Tests.Unit.Core;
+
+/// <summary>
+/// Get-MCPSession reads ownership from control pipe names, never opening
+/// them, and what a console is doing from its read-only status pipe.
+/// </summary>
+public class GetMCPSessionTests
+{
+    [Fact]
+    public void Parse_OwnedPipe_YieldsProxyAgentAndConsole()
+    {
+        var e = ConsolePipes.Parse("PSMCP.53024.default.11444", "PSMCP");
+        Assert.Equal(new ConsolePipes.Entry(11444, 53024, "default"), e);
+    }
+
+    [Fact]
+    public void Parse_UnownedPipe_HasNoOwner()
+    {
+        var e = ConsolePipes.Parse("PSMCP.50264", "PSMCP");
+        Assert.Equal(new ConsolePipes.Entry(50264, null, null), e);
+    }
+
+    [Theory]
+    [InlineData("PSMCPDEV.1.default.2")] // another namespace that starts the same way
+    [InlineData("PSMCP-status.2")]       // a status pipe, not a console
+    [InlineData("PSMCP.1.default")]      // three segments
+    [InlineData("PSMCP.x.default.2")]
+    [InlineData("PSMCP.1..2")]
+    [InlineData("PSMCP")]
+    public void Parse_RejectsWhatIsNotAConsoleOfThisNamespace(string name)
+    {
+        Assert.Null(ConsolePipes.Parse(name, "PSMCP"));
+    }
+
+    [Fact]
+    public void StatusPipeName_IsOutsideTheControlPipePattern()
+    {
+        // The proxy lists "{base}.*"; the status pipe must never be mistaken
+        // for a console it could claim.
+        var name = StatusPipeServer.PipeNameFor(1234);
+        Assert.Equal(NamedPipeServer.BasePipeName + "-status.1234", name);
+        Assert.Null(ConsolePipes.Parse(name, NamedPipeServer.BasePipeName));
+    }
+
+    [Theory]
+    [InlineData("standby", "Standby")]
+    [InlineData("busy", "Busy")]
+    [InlineData("awaiting_input", "AwaitingInput")]
+    [InlineData("completed", "Completed")]
+    [InlineData("user_command", "UserCommand")]
+    [InlineData("remote", "Remote")]
+    [InlineData("engine_stopped", "EngineStopped")]
+    [InlineData("something_new", "Unknown")]
+    [InlineData(null, "Unknown")]
+    public void MapStatus(string? wire, string shown)
+    {
+        Assert.Equal(shown, GetMCPSessionCmdlet.MapStatus(wire));
+    }
+
+    [Fact]
+    public void ApplyStatus_FillsTheConsoleFromTheStatusMessage()
+    {
+        var s = new ConsoleSession { Pid = 7 };
+        GetMCPSessionCmdlet.ApplyStatus(s, """
+            {"pid":7,"version":"1.17.1.0","pipe":"PSMCP.1.default.7","name":"Rosemary",
+             "cwd":"C:\\work","status":"busy","pipeline":"Invoke-Pester","duration":192.4}
+            """);
+
+        Assert.Equal("Busy", s.Status);
+        Assert.Equal("Rosemary", s.Name);
+        Assert.Equal("1.17.1.0", s.Version);
+        Assert.Equal(@"C:\work", s.Cwd);
+        Assert.Equal("Invoke-Pester", s.Command);
+        Assert.Equal(TimeSpan.FromSeconds(192), s.Duration);
+    }
+
+    [Fact]
+    public void Summarize_KeepsPipesAndMarksWhatWasLeftOut()
+    {
+        Assert.Equal("Get-ChildItem | Sort-Object Length", ConsoleObservation.Summarize("Get-ChildItem | Sort-Object Length"));
+        Assert.Equal("$a = 1 ...", ConsoleObservation.Summarize("$a = 1\r\n$b = 2"));
+        var longLine = new string('x', 200);
+        var summary = ConsoleObservation.Summarize(longLine);
+        Assert.Equal(120, summary.Length);
+        Assert.EndsWith("...", summary);
+        Assert.Equal("", ConsoleObservation.Summarize(""));
+    }
+
+    [Theory]
+    [InlineData("claude", @"C:\Users\u\AppData\Local\AnthropicClaude\app-1.0\claude.exe", "Claude Desktop")]
+    [InlineData("claude", @"C:\Users\u\.local\bin\claude.exe", "Claude Code")]
+    [InlineData("claude.exe.old.1795204750946.33900", @"C:\Users\u\.local\bin\claude.exe", "Claude Code")]
+    [InlineData("Claude", "/Applications/Claude.app/Contents/MacOS/Claude", "Claude Desktop")]
+    [InlineData("claude", "/home/u/.local/bin/claude", "Claude Code")]
+    [InlineData("node", null, "Claude Code")]
+    [InlineData("Code", @"C:\Program Files\Microsoft VS Code\Code.exe", "VS Code")]
+    [InlineData("Cursor", null, "Cursor")]
+    [InlineData("cmd", @"C:\WINDOWS\System32\cmd.exe", null)]
+    public void ClientName_Classify(string name, string? path, string? expected)
+    {
+        Assert.Equal(expected, McpClientName.Classify(name, path));
+    }
+}

@@ -31,6 +31,7 @@ namespace PowerShell.MCP
         private static readonly object _serverLock = new();
         private static CancellationTokenSource? _tokenSource;
         private static NamedPipeServer? _namedPipeServer;
+        private static StatusPipeServer? _statusPipeServer;
 
         // Single live handle to the owning proxy process, used for event-driven
         // disconnect detection (see WatchProxyExit). Exactly one is held at a
@@ -99,6 +100,13 @@ namespace PowerShell.MCP
                     // Create Named Pipe server with proxy PID, agent ID (if available), and pwsh PID
                     _namedPipeServer = new NamedPipeServer(proxyPid, agentId);
                     _tokenSource = new CancellationTokenSource();
+
+                    // The read-only status pipe Get-MCPSession reads. Its name
+                    // carries only this PID, so unlike the control pipe it is
+                    // not restarted when the console changes owners.
+                    try { _statusPipeServer?.Dispose(); } catch { }
+                    _statusPipeServer = new StatusPipeServer();
+                    _statusPipeServer.Start();
                 }
 
                 // Open the startup window before the engine can tick: until the
