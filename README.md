@@ -18,7 +18,7 @@ The AI works in PowerShell consoles on your desktop. You watch every command as 
   <img src="https://github.com/user-attachments/assets/6ebec366-832f-484a-ae74-285bc754c437" alt="social-image" width="640" />
 </div>
 
-Need bash, cmd, zsh, a language REPL (python, node, …), a SQL console or a debugger instead of PowerShell? See **[ripple](https://github.com/yotsuda/ripple)** — the same shared-console idea for any REPL.
+Need bash, cmd, zsh, a language REPL (python, node, …), a SQL console or a debugger instead of PowerShell? See **[SplashShell](https://github.com/yotsuda/SplashShell)** — the same shared-console idea for any REPL.
 
 ## Why PowerShell.MCP?
 
