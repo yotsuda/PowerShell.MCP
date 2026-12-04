@@ -42,6 +42,10 @@ Registers PowerShell.MCP as an MCP server in Claude Code.
 
 Registers PowerShell.MCP as an MCP server in Claude Desktop.
 
+### [Register-PwshToOpenCode](Register-PwshToOpenCode.md)
+
+Registers PowerShell.MCP as an MCP server in OpenCode.
+
 ### [Remove-LinesFromFile](Remove-LinesFromFile.md)
 
 Remove lines from a text file by line range or pattern matching
