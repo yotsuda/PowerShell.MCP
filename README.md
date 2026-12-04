@@ -101,7 +101,7 @@ When an audit shows the skill was wrong or incomplete, the AI offers to draft an
 ### Prerequisites
 
 - PowerShell 7.4+ ([installation guide](https://learn.microsoft.com/powershell/scripting/install/installing-powershell))
-- Claude Code, Claude Desktop, or any MCP client
+- Claude Code, Claude Desktop, OpenCode, or any MCP client
 - Windows 10/11 or Server 2016+; Ubuntu 22.04+, Debian 11+, RHEL 8+ (a GUI desktop to see the console); macOS 12+ (Intel or Apple Silicon)
 
 ### Install
@@ -116,9 +116,10 @@ chmod +x "$(Get-MCPProxyPath)"     # Linux / macOS only
 
 Register-PwshToClaudeCode          # Claude Code
 Register-PwshToClaudeDesktop       # Claude Desktop
+Register-PwshToOpenCode            # OpenCode
 ```
 
-`Register-PwshToClaudeCode` asks whether to disable Claude Code's built-in Bash and PowerShell tools so every command runs in the visible console (recommended; `-DisableBuiltInShellTools` / `-KeepBuiltInShellTools` skip the question). For other clients, put the output of `Get-MCPProxyPath -Escape` in the client's configuration.
+`Register-PwshToClaudeCode` asks whether to disable Claude Code's built-in Bash and PowerShell tools so every command runs in the visible console (recommended; `-DisableBuiltInShellTools` / `-KeepBuiltInShellTools` skip the question). `Register-PwshToOpenCode` asks the same about OpenCode's built-in bash tool. For other clients, put the output of `Get-MCPProxyPath -Escape` in the client's configuration.
 
 **3. Restart your MCP client.**
 
@@ -127,14 +128,14 @@ Register-PwshToClaudeDesktop       # Claude Desktop
 Each version installs into its own folder, so re-register after updating, or commands fail with *"PowerShell.MCP.Proxy version is outdated"*.
 
 1. In a **new** PowerShell 7 window (not a PowerShell.MCP console): `Update-PSResource PowerShell.MCP`
-2. In **another new** window (so it loads the new version): run `chmod +x` (Linux/macOS) and `Register-PwshToClaudeCode` / `Register-PwshToClaudeDesktop` again. Existing arguments and environment variables are kept. Other clients: update the path from `Get-MCPProxyPath -Escape`.
+2. In **another new** window (so it loads the new version): run `chmod +x` (Linux/macOS) and `Register-PwshToClaudeCode` / `Register-PwshToClaudeDesktop` / `Register-PwshToOpenCode` again. Existing arguments and environment variables are kept. Other clients: update the path from `Get-MCPProxyPath -Escape`.
 3. Close the old console windows (`#12345 Taxi`) and restart your MCP client.
 
 Old versions can be removed with `Uninstall-PSResource PowerShell.MCP -Version <old version>`.
 
 ## Configuration
 
-`Register-PwshToClaudeCode` and `Register-PwshToClaudeDesktop` take these options and keep them on later re-registrations. In other clients, add the flag to the `pwsh` entry's `args`.
+`Register-PwshToClaudeCode`, `Register-PwshToClaudeDesktop` and `Register-PwshToOpenCode` take these options and keep them on later re-registrations. By hand, add the flag to the `pwsh` entry's `args`; in OpenCode's config, add it after the proxy in `command`.
 
 | Option | Flag | Effect |
 |--------|------|--------|

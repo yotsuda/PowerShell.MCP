@@ -710,6 +710,329 @@ function Register-PwshToClaudeCode {
     Write-Host "Restart Claude Code to pick up the change." -ForegroundColor Yellow
 }
 
+# Where OpenCode keeps its global config: $XDG_CONFIG_HOME/opencode, else
+# ~/.config/opencode, on Windows too (OpenCode 1.19.6 reports
+# %USERPROFILE%\.config\opencode in 'opencode debug paths' and honours
+# XDG_CONFIG_HOME there as well). Module-private; the tests dot-source it.
+function Get-OpenCodeConfigDirectory {
+    $base = if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } else { Join-Path $HOME '.config' }
+    return Join-Path $base 'opencode'
+}
+
+# True when JSON text has a // or /* comment outside its strings. OpenCode
+# reads JSONC, and ConvertFrom-Json does too, but ConvertTo-Json cannot write
+# the comments back. Module-private.
+function Test-JsonComment([string]$Text) {
+    $inString = $false
+    for ($i = 0; $i -lt $Text.Length - 1; $i++) {
+        $c = $Text[$i]
+        if ($inString) {
+            if ($c -eq '\') { $i++ }
+            elseif ($c -eq '"') { $inString = $false }
+        }
+        elseif ($c -eq '"') { $inString = $true }
+        elseif ($c -eq '/' -and ($Text[$i + 1] -eq '/' -or $Text[$i + 1] -eq '*')) { return $true }
+    }
+    return $false
+}
+
+# Asks Register-PwshToOpenCode's question about the built-in bash tool.
+# Returns 'Disable' or 'Keep', or 'CannotAsk' when no one can answer. A
+# module-private function rather than inline so tests can stand in for the
+# prompt.
+function Read-OpenCodeShellToolChoice {
+    param([string]$ConfigPath)
+
+    # Same rule as Read-BuiltInShellToolsChoice: through the pwsh MCP server
+    # the prompt appears in the console the user shares, for the user to answer.
+    $viaMcp = try { [PowerShell.MCP.Services.ExecutionState]::Status -eq 'busy' } catch { $false }
+    $interactive = [Environment]::UserInteractive -and
+        -not [Console]::IsInputRedirected -and
+        -not ([Environment]::GetCommandLineArgs() | Where-Object { $_ -match '^-noni' })
+    if (-not $viaMcp -and -not $interactive) { return 'CannotAsk' }
+
+    $caption = "Disable OpenCode's built-in bash tool? (recommended)"
+    $message = @"
+OpenCode can also run commands in a hidden shell of its own (its built-in bash
+tool), where you cannot see them. Disabling it makes it run every command in the
+pwsh console instead.
+
+This sets "permission": { "bash": "deny" } in
+  $ConfigPath
+If the pwsh MCP server ever fails to start, OpenCode will have no shell until
+you remove it again.
+"@
+    $choices = [System.Collections.ObjectModel.Collection[System.Management.Automation.Host.ChoiceDescription]]@(
+        [System.Management.Automation.Host.ChoiceDescription]::new('&Yes', 'Recommended: disable the built-in bash tool, so every command runs where you can see it.')
+        [System.Management.Automation.Host.ChoiceDescription]::new('&No', 'Keep it enabled.')
+    )
+    try {
+        $answer = $Host.UI.PromptForChoice($caption, $message, $choices, 0)
+    }
+    catch {
+        return 'CannotAsk'
+    }
+    if ($answer -eq 0) { 'Disable' } else { 'Keep' }
+}
+
+<#
+.SYNOPSIS
+    Registers PowerShell.MCP as an MCP server in OpenCode.
+
+.DESCRIPTION
+    Adds or updates the "pwsh" entry under "mcp" in OpenCode's global config,
+    as a local server whose command is this module's proxy. The config is
+    opencode.jsonc or opencode.json in ~/.config/opencode
+    (%USERPROFILE%\.config\opencode on Windows), or under $XDG_CONFIG_HOME
+    when that is set. The file that already has the "pwsh" entry is edited;
+    otherwise opencode.jsonc, then opencode.json, whichever exists; otherwise
+    a new opencode.jsonc.
+
+    Existing settings are preserved. Only the first element of the entry's
+    "command" (the proxy path) is repointed, so the proxy flags after it, the
+    entry's "environment", and any other field survive a re-registration.
+
+    OpenCode reads JSONC, but this cmdlet cannot write comments back. A file
+    with comments is left unchanged, with an error that shows what to add by
+    hand. So is a file that is not valid JSON. The new content is written to a
+    temporary file first and then moved over the old one, so an interrupted
+    write cannot leave it half-written.
+
+    OpenCode can also run commands in a hidden shell of its own: the built-in
+    bash tool. Once registration succeeds, the cmdlet offers to disable it by
+    setting "permission": { "bash": "deny" } in the same file. It asks when it
+    runs in an interactive console, including when an AI runs it through the
+    pwsh MCP server (the question appears in the shared console, for the user
+    to answer). Anywhere it cannot ask, it changes nothing and explains the
+    parameters below instead. A "permission.bash" that holds rules of its own
+    is left alone.
+
+    Written in the config format of OpenCode 1.19.6, which is also what
+    'opencode mcp add' writes there.
+
+.PARAMETER DisableBuiltInShellTools
+    Disables OpenCode's built-in bash tool without asking, so that every
+    command runs in the pwsh console where the user can see it. If the pwsh
+    MCP server ever fails to start, OpenCode then has no shell until
+    "permission.bash" is removed again.
+
+.PARAMETER KeepBuiltInShellTools
+    Leaves the built-in bash tool as it is, without asking.
+
+.PARAMETER ConsoleLaunch
+    Sets the proxy's --console-launch option: how consoles open on Windows.
+    Minimized opens a minimized classic console window that never takes the
+    keyboard focus; Handoff is the launch before 1.17.0; Auto, the default,
+    removes the option. Not given, the entry keeps what it has. No effect on
+    macOS and Linux.
+
+.PARAMETER NoProfile
+    Adds the proxy's --no-profile option, so consoles start without your
+    $PROFILE. -NoProfile:$false removes it. Not given, the entry keeps what it
+    has.
+
+.PARAMETER ConfigPath
+    The OpenCode config file to edit instead, for example a project's
+    opencode.json.
+
+.EXAMPLE
+    Register-PwshToOpenCode
+
+    Registers the server, then asks whether to disable the built-in bash tool.
+
+.EXAMPLE
+    Register-PwshToOpenCode -DisableBuiltInShellTools
+
+    Registers the server and disables the built-in bash tool without asking.
+
+.EXAMPLE
+    Register-PwshToOpenCode -ConfigPath .\opencode.json
+
+    Registers the server for the project in the current directory only.
+
+.OUTPUTS
+    None. Writes status messages to the host.
+#>
+function Register-PwshToOpenCode {
+    [CmdletBinding(DefaultParameterSetName = 'Ask')]
+    param(
+        [Parameter(ParameterSetName = 'Disable')]
+        [switch]$DisableBuiltInShellTools,
+
+        [Parameter(ParameterSetName = 'Keep')]
+        [switch]$KeepBuiltInShellTools,
+
+        [ValidateSet('Auto', 'Handoff', 'Minimized')]
+        [string]$ConsoleLaunch,
+
+        [switch]$NoProfile,
+
+        [string]$ConfigPath
+    )
+
+    $serverName = 'pwsh'
+    $proxyPath = Get-MCPProxyPath
+
+    # One config file: $null when it does not exist, else its path, text and
+    # parsed content. Throws, with the reason, for a file this cmdlet cannot use.
+    function Read-OpenCodeConfig([string]$Path) {
+        if (-not (Test-Path -LiteralPath $Path)) { return $null }
+        $raw = [string](Get-Content -LiteralPath $Path -Raw -Encoding UTF8 -ErrorAction Stop)
+        $config = [ordered]@{}
+        if (-not [string]::IsNullOrWhiteSpace($raw)) {
+            $config = $raw | ConvertFrom-Json -AsHashtable -ErrorAction Stop
+        }
+        if ($config -isnot [System.Collections.IDictionary]) { throw 'it is not a JSON object' }
+        if ($config.Contains('mcp') -and $config['mcp'] -isnot [System.Collections.IDictionary]) { throw 'its "mcp" is not an object' }
+        return @{ Path = $Path; Raw = $raw; Config = $config }
+    }
+
+    # The object that holds the servers: "mcp", or "mcp.servers" in a file
+    # already written in the form OpenCode's newer documentation describes.
+    function Get-ServerTable([System.Collections.IDictionary]$Config, [switch]$Create) {
+        if (-not $Config.Contains('mcp')) {
+            if (-not $Create) { return $null }
+            $Config['mcp'] = [ordered]@{}
+        }
+        $mcp = $Config['mcp']
+        $servers = $mcp['servers']
+        # A server that happens to be named "servers" has a "type".
+        if ($servers -is [System.Collections.IDictionary] -and -not $servers.Contains('type')) { return $servers }
+        return $mcp
+    }
+
+    # Write beside the target and move over it, so an interrupted write cannot
+    # leave the file half-written. -Depth 100: ConvertTo-Json cuts anything
+    # deeper than its depth down to a string.
+    function Write-OpenCodeConfig([string]$Path, [System.Collections.IDictionary]$Config) {
+        $temporary = $null
+        try {
+            New-Item -ItemType Directory -Path (Split-Path $Path -Parent) -Force | Out-Null
+            $temporary = "$Path.$([System.IO.Path]::GetRandomFileName()).tmp"
+            [System.IO.File]::WriteAllText($temporary, ($Config | ConvertTo-Json -Depth 100), [System.Text.UTF8Encoding]::new($false))
+            [System.IO.File]::Move($temporary, $Path, $true)
+            return $true
+        }
+        catch {
+            if ($temporary -and (Test-Path -LiteralPath $temporary)) { Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue }
+            Write-Error "Could not update ${Path}: $($_.Exception.Message)"
+            return $false
+        }
+    }
+
+    $newEntryJson = """$serverName"": { ""type"": ""local"", ""command"": $(ConvertTo-Json -InputObject @($proxyPath) -Compress) }"
+
+    # @() around the if: a one-element array returned from it would unroll to
+    # a string, and $candidates[0] would be its first character.
+    $candidates = @(if ($ConfigPath) {
+        $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ConfigPath)
+    }
+    else {
+        $directory = Get-OpenCodeConfigDirectory
+        (Join-Path $directory 'opencode.jsonc'), (Join-Path $directory 'opencode.json')
+    })
+
+    # Read every candidate first and touch nothing unless they all parse: a
+    # file this cmdlet cannot understand may be the one holding the entry.
+    $files = @()
+    foreach ($path in $candidates) {
+        try {
+            $file = Read-OpenCodeConfig $path
+        }
+        catch {
+            Write-Error ("Could not read $path as an OpenCode config, so nothing was changed ($($_.Exception.Message)). " +
+                "Fix the file, or add this under ""mcp"" by hand: $newEntryJson")
+            return
+        }
+        if ($file) { $files += $file }
+    }
+
+    # OpenCode reads both opencode.jsonc and opencode.json and merges them, so
+    # an entry in each would leave it unclear which one wins.
+    $holding = @($files | Where-Object { $table = Get-ServerTable $_.Config; $table -and $table.Contains($serverName) })
+    if ($holding.Count -gt 1) {
+        Write-Error "Both $($holding[0].Path) and $($holding[1].Path) have a '$serverName' MCP server, and OpenCode reads both. Remove one of them, then run this again."
+        return
+    }
+    $target = if ($holding.Count) { $holding[0] }
+              elseif ($files.Count) { $files[0] }
+              else { @{ Path = $candidates[0]; Raw = ''; Config = [ordered]@{ '$schema' = 'https://opencode.ai/config.json' } } }
+
+    if (Test-JsonComment $target.Raw) {
+        $howTo = if ($holding.Count) { "set the first element of ""command"" in its ""$serverName"" entry to $(ConvertTo-Json -InputObject $proxyPath)" }
+                 else { "add this under ""mcp"": $newEntryJson" }
+        Write-Error "$($target.Path) has comments, which rewriting the file would lose, so it was left unchanged. To register by hand, $howTo"
+        return
+    }
+
+    $config = $target.Config
+    $servers = Get-ServerTable $config -Create
+    $action = if ($servers.Contains($serverName)) { 'Updated' } else { 'Added' }
+    $entry = if ($servers[$serverName] -is [System.Collections.IDictionary]) { $servers[$serverName] } else { [ordered]@{} }
+
+    # "command" is the proxy followed by its flags.
+    $proxyArgs = @(@($entry['command']) | Select-Object -Skip 1)
+    if ($PSBoundParameters.ContainsKey('ConsoleLaunch') -or $PSBoundParameters.ContainsKey('NoProfile')) {
+        $proxyArgs = Set-ProxyArgument -Arguments $proxyArgs -BoundParameters $PSBoundParameters
+    }
+    $entry['type'] = 'local'
+    $entry['command'] = [string[]](@($proxyPath) + @($proxyArgs))
+    $servers[$serverName] = $entry
+
+    if (-not (Write-OpenCodeConfig $target.Path $config)) { return }
+
+    Write-Host "$action '$serverName' in $($target.Path)" -ForegroundColor Green
+    Write-Host "  command: $($entry['command'] -join ' ')" -ForegroundColor Gray
+    if ($entry['environment'] -is [System.Collections.IDictionary] -and $entry['environment'].Count) {
+        Write-Host "  environment: $(@(foreach ($key in $entry['environment'].Keys) { "$key=$($entry['environment'][$key])" }) -join ', ')" -ForegroundColor Gray
+    }
+
+    # Built-in bash tool. Only after a successful registration: denying it
+    # without a working pwsh server would leave OpenCode with no shell.
+    if (-not $KeepBuiltInShellTools) {
+        $permission = $config['permission']
+        $bash = if ($permission -is [System.Collections.IDictionary]) { $permission['bash'] } else { $null }
+
+        if ($config.Contains('permission') -and $permission -isnot [System.Collections.IDictionary]) {
+            Write-Warning ("""permission"" in $($target.Path) is not an object, so OpenCode's built-in bash tool was left alone. " +
+                "To disable it, set ""permission"": { ""bash"": ""deny"" } there.")
+        }
+        elseif ($bash -is [string] -and $bash -eq 'deny') {
+            Write-Host "OpenCode's built-in bash tool is already disabled (permission.bash in $($target.Path))." -ForegroundColor Gray
+        }
+        elseif ($null -ne $bash -and $bash -isnot [string]) {
+            Write-Warning ("""permission.bash"" in $($target.Path) has rules of its own, so it was left alone. " +
+                "To disable OpenCode's built-in bash tool entirely, set it to ""deny"".")
+        }
+        else {
+            $choice = if ($DisableBuiltInShellTools) { 'Disable' } else { Read-OpenCodeShellToolChoice -ConfigPath $target.Path }
+            switch ($choice) {
+                'Disable' {
+                    if (-not $config.Contains('permission')) { $config['permission'] = [ordered]@{} }
+                    $config['permission']['bash'] = 'deny'
+                    if (Write-OpenCodeConfig $target.Path $config) {
+                        Write-Host "Disabled OpenCode's built-in bash tool: commands now run only in the pwsh console." -ForegroundColor Green
+                        Write-Host "  config: $($target.Path) (permission.bash)" -ForegroundColor Gray
+                        Write-Host "  If the pwsh MCP server ever fails to start, remove permission.bash to get a shell back." -ForegroundColor Gray
+                    }
+                }
+                'Keep' {
+                    Write-Host "Left OpenCode's built-in bash tool enabled. To disable it later: Register-PwshToOpenCode -DisableBuiltInShellTools" -ForegroundColor Gray
+                }
+                default {
+                    Write-Host ""
+                    Write-Host "OpenCode's built-in bash tool is still enabled. It runs commands in a hidden shell the user cannot see." -ForegroundColor Yellow
+                    Write-Host "  Register-PwshToOpenCode -DisableBuiltInShellTools   Disable it, so every command runs in the pwsh console." -ForegroundColor Gray
+                    Write-Host "  Register-PwshToOpenCode -KeepBuiltInShellTools      Keep it, without this notice." -ForegroundColor Gray
+                    Write-Host ""
+                }
+            }
+        }
+    }
+
+    Write-Host "Restart OpenCode to pick up the change." -ForegroundColor Yellow
+}
+
 
 $ExecutionContext.SessionState.Module.OnRemove = {
     try {

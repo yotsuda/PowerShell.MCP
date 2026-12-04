@@ -69,7 +69,7 @@ FormatsToProcess = @()
 NestedModules = @('PowerShell.MCP.dll')
 
 # Functions to export from this module, for best performance, do not use wildcards and do not delete the entry, use an empty array if there are no functions to export.
-FunctionsToExport = @('Get-MCPProxyPath', 'Get-MCPOwner', 'Stop-AllPwsh', 'Register-PwshToClaudeDesktop', 'Register-PwshToClaudeCode', 'Restart-MCPServer')
+FunctionsToExport = @('Get-MCPProxyPath', 'Get-MCPOwner', 'Stop-AllPwsh', 'Register-PwshToClaudeDesktop', 'Register-PwshToClaudeCode', 'Register-PwshToOpenCode', 'Restart-MCPServer')
 
 # Cmdlets to export from this module, for best performance, do not use wildcards and do not delete the entry, use an empty array if there are no cmdlets to export.
 CmdletsToExport = @(
