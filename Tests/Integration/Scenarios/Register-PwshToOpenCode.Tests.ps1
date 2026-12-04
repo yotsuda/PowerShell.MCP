@@ -121,6 +121,55 @@ Describe "Register-PwshToOpenCode" {
         }
     }
 
+    # OpenCode 1.19.6 aborts a tool call after 60 s unless the entry has a
+    # "timeout"; measured with a server that answered after 180 s (aborted at
+    # 60 s) and after 90 s with "timeout": 120000 (delivered).
+    Context "the tool-call timeout" {
+        It "gives a new entry a 180 s timeout and the 170 s ceiling with it" {
+            Register-PwshToOpenCode 6>$null
+
+            $entry = (Get-Config).mcp.pwsh
+            $entry.timeout | Should -Be 180000
+            $entry.environment.POWERSHELL_MCP_TIMEOUT_CEILING | Should -BeExactly '170'
+        }
+
+        It "keeps a timeout the entry has, and adds no ceiling" {
+            Set-Config 'opencode.jsonc' @{
+                mcp = @{ pwsh = @{ type = 'local'; command = @('C:\OLD\PowerShell.MCP.Proxy.exe'); timeout = 30000 } }
+            }
+
+            Register-PwshToOpenCode 6>$null
+
+            $entry = (Get-Config).mcp.pwsh
+            $entry.timeout | Should -Be 30000
+            $entry.ContainsKey('environment') | Should -BeFalse
+        }
+
+        It "keeps a ceiling the entry has when it adds the timeout" {
+            Set-Config 'opencode.jsonc' @{
+                mcp = @{ pwsh = @{ type = 'local'; command = @('C:\OLD\PowerShell.MCP.Proxy.exe'); environment = @{ POWERSHELL_MCP_TIMEOUT_CEILING = '120'; OTHER = 'x' } } }
+            }
+
+            Register-PwshToOpenCode 6>$null
+
+            $entry = (Get-Config).mcp.pwsh
+            $entry.timeout | Should -Be 180000
+            $entry.environment.POWERSHELL_MCP_TIMEOUT_CEILING | Should -BeExactly '120'
+            $entry.environment.OTHER | Should -BeExactly 'x'
+        }
+
+        It "does not change them on a later re-registration" {
+            Register-PwshToOpenCode 6>$null
+            $config = Get-Config
+            $config.mcp.pwsh.timeout = 240000
+            Set-ConfigText 'opencode.jsonc' ($config | ConvertTo-Json -Depth 10)
+
+            Register-PwshToOpenCode 6>$null
+
+            (Get-Config).mcp.pwsh.timeout | Should -Be 240000
+        }
+    }
+
     Context "proxy flags given as parameters" {
         It "adds --console-launch to a new entry" {
             Register-PwshToOpenCode -ConsoleLaunch Minimized 6>$null

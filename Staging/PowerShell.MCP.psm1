@@ -792,6 +792,13 @@ you remove it again.
     "command" (the proxy path) is repointed, so the proxy flags after it, the
     entry's "environment", and any other field survive a re-registration.
 
+    OpenCode 1.19.6 aborts a tool call after 60 seconds unless the entry has
+    a "timeout". When it has none, the cmdlet sets "timeout": 180000 and, in
+    its "environment", POWERSHELL_MCP_TIMEOUT_CEILING=170, so a long command
+    returns in the same call, as in Claude Code. An entry that already has a
+    "timeout" keeps it and gets no ceiling: a ceiling above the client's own
+    limit would lose results.
+
     OpenCode reads JSONC, but this cmdlet cannot write comments back. A file
     with comments is left unchanged, with an error that shows what to add by
     hand. So is a file that is not valid JSON. The new content is written to a
@@ -977,12 +984,27 @@ function Register-PwshToOpenCode {
     }
     $entry['type'] = 'local'
     $entry['command'] = [string[]](@($proxyPath) + @($proxyArgs))
+
+    # OpenCode 1.19.6 aborts a tool call after 60 s unless the entry has a
+    # "timeout" (ms). Raise it, and the proxy's ceiling with it, so a long
+    # command returns in the same call, as in Claude Code: 180 s and 170 s,
+    # the ceiling a little under the client's limit. Only together, and only
+    # when the entry has no "timeout" yet: a ceiling above the client's own
+    # limit would lose the result of a call the client has given up on.
+    if (-not $entry.Contains('timeout')) {
+        $entry['timeout'] = 180000
+        if ($entry['environment'] -isnot [System.Collections.IDictionary]) { $entry['environment'] = [ordered]@{} }
+        if (-not $entry['environment'].Contains('POWERSHELL_MCP_TIMEOUT_CEILING')) {
+            $entry['environment']['POWERSHELL_MCP_TIMEOUT_CEILING'] = '170'
+        }
+    }
     $servers[$serverName] = $entry
 
     if (-not (Write-OpenCodeConfig $target.Path $config)) { return }
 
     Write-Host "$action '$serverName' in $($target.Path)" -ForegroundColor Green
     Write-Host "  command: $($entry['command'] -join ' ')" -ForegroundColor Gray
+    Write-Host "  timeout: $($entry['timeout']) ms" -ForegroundColor Gray
     if ($entry['environment'] -is [System.Collections.IDictionary] -and $entry['environment'].Count) {
         Write-Host "  environment: $(@(foreach ($key in $entry['environment'].Keys) { "$key=$($entry['environment'][$key])" }) -join ', ')" -ForegroundColor Gray
     }

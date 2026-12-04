@@ -55,6 +55,11 @@ is repointed, so the proxy flags after it, the entry's "environment", and any ot
 re-registration. -ConsoleLaunch and -NoProfile set those two proxy flags; a parameter that is not
 given leaves its flag as it is.
 
+OpenCode 1.19.6 aborts a tool call after 60 seconds unless the entry has a "timeout". When it has
+none, the cmdlet sets "timeout": 180000 and, in its "environment", POWERSHELL_MCP_TIMEOUT_CEILING=170,
+so a long command returns in the same call, as in Claude Code. An entry that already has a
+"timeout" keeps it and gets no ceiling: a ceiling above the client's own limit would lose results.
+
 OpenCode reads JSONC, but this cmdlet cannot write comments back. A file with comments is left
 unchanged, with an error that shows what to add by hand. So is a file that is not valid JSON. The
 new content is written to a temporary file first and then moved over the old one, so an
