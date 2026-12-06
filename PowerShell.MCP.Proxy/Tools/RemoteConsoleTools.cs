@@ -112,12 +112,14 @@ public class RemoteConsoleTools
         string? var8 = null,
         CancellationToken cancellationToken = default)
     {
-        TimeoutCeiling.ObserveClient(mcpServer?.ClientInfo?.Name);
+        TimeoutCeiling.ObserveClient(mcpServer?.ClientInfo?.Name, mcpServer?.ClientInfo?.Version);
         var client = consoles.Resolve(remote);
         var request = new ExecuteCommandParams
         {
             Pipeline = pipeline,
-            TimeoutSeconds = TimeoutCeiling.RemainingFor(timeout_seconds, TimeSpan.Zero),
+            // (held to 170 even where the client waits longer: a request to the
+            // remote console gives up at RemoteConsoleClient.RequestTimeout, 200s)
+            TimeoutSeconds = Math.Min(TimeoutCeiling.RemainingFor(timeout_seconds, TimeSpan.Zero), TimeoutCeiling.RelaxedSeconds),
             Variables = PowerShellTools.BuildVariables(var1, var2, var3, var4, var5, var6, var7, var8),
         };
 

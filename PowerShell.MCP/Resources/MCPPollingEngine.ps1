@@ -431,6 +431,16 @@ if (-not (Test-Path Variable:global:McpTimer)) {
                 $script:McpSandbox
             }
 
+            # A line a native program wrote to stderr, as PowerShell 7 hands it
+            # through 2>&1: an ErrorRecord around a RemoteException, its id
+            # NativeCommandError (the first line) or NativeCommandErrorMessage
+            # (the rest). Output, not a PowerShell error.
+            function Test-NativeStderrRecord {
+                param($Record)
+                $Record.Exception -is [System.Management.Automation.RemoteException] -and
+                    $Record.FullyQualifiedErrorId -in 'NativeCommandError', 'NativeCommandErrorMessage'
+            }
+
             function Invoke-Captured {
                 [CmdletBinding()]
                 param([scriptblock]$Block)
@@ -817,7 +827,9 @@ if (-not (Test-Path Variable:global:McpTimer)) {
                 $seenErrors = @{}
                 $dedupedStream = [System.Collections.Generic.List[object]]::new()
                 foreach ($item in $pipelineStream) {
-                    if ($item -is [System.Management.Automation.ErrorRecord]) {
+                    # (a native program's stderr lines are its output: two
+                    # alike, such as two git warnings, both stay)
+                    if ($item -is [System.Management.Automation.ErrorRecord] -and -not (Test-NativeStderrRecord $item)) {
                         $key = "$($item.Exception.Message)|$($item.FullyQualifiedErrorId)|$($item.CategoryInfo.Category)"
                         if ($seenErrors.ContainsKey($key)) { continue }
                         $seenErrors[$key] = $true
@@ -1016,7 +1028,18 @@ if (-not (Test-Path Variable:global:McpTimer)) {
                     }
                 }
                 foreach ($item in $StreamResults.PipelineItems) {
-                    if ($item -is [System.Management.Automation.ErrorRecord]) {
+                    if ($item -is [System.Management.Automation.ErrorRecord] -and (Test-NativeStderrRecord $item)) {
+                        # A native program's stderr line is output, not an
+                        # error: git, npm and dotnet write progress and
+                        # warnings there ("Preparing worktree", "LF will be
+                        # replaced by CRLF") while succeeding. Counted as
+                        # errors, they flipped a clean run to ✗ "executed
+                        # with errors". The text stays in place, in order;
+                        # whether the program failed is its exit code's
+                        # to say (LastExit on the status line).
+                        & $flushNormalBatch
+                        [void]$pipelineLines.Add($item.Exception.Message)
+                    } elseif ($item -is [System.Management.Automation.ErrorRecord]) {
                         & $flushNormalBatch
                         $errorCount++
                         # Use Exception.Message (matches the visible
@@ -1355,7 +1378,14 @@ if (-not (Test-Path Variable:global:McpTimer)) {
                 }
 
                 # Generate status line
-                $statusIcon = if ($hasErrors) { "✗" } else { "✓" }
+                # ⚠ for a run with no PowerShell error whose native program
+                # exited non-zero (LastExit): since its stderr lines are output
+                # rather than errors, this is how a failed `git` or `dotnet`
+                # shows — not as "✓ executed successfully". Not ✗: some
+                # programs exit non-zero on success (robocopy, grep finding
+                # nothing), so the code is reported for the AI to read.
+                $nativeExitOnly = -not $hasErrors -and $lastExitReport -gt 0
+                $statusIcon = if ($hasErrors) { "✗" } elseif ($nativeExitOnly) { "⚠" } else { "✓" }
                 # Syntax errors get their own status text: "executed
                 # with errors" would leave the AI unsure whether some
                 # statements ran before the failure. NOT executed is
@@ -1368,6 +1398,8 @@ if (-not (Test-Path Variable:global:McpTimer)) {
                     "NOT executed (syntax error)"
                 } elseif ($hasErrors) {
                     "executed with errors"
+                } elseif ($nativeExitOnly) {
+                    "executed with a non-zero exit code"
                 } else {
                     "executed successfully"
                 }

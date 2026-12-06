@@ -172,7 +172,7 @@ Set these as user or system environment variables, not in the MCP client's `env`
 
 ### Timeout ceiling
 
-A blocking call waits at most **170 s in Claude Code** and **50 s elsewhere**; past that the command keeps running and its result arrives with the next tool call. If your client waits longer, set `POWERSHELL_MCP_TIMEOUT_CEILING` (seconds, max 170) in the client's `env` block (Claude Code CLI: `claude mcp add -e POWERSHELL_MCP_TIMEOUT_CEILING=120 …`). OpenCode gives up on a tool call after 60 s unless the entry has a `timeout`, so `Register-PwshToOpenCode` sets `"timeout": 180000` and `POWERSHELL_MCP_TIMEOUT_CEILING=170` together on an entry that has no `timeout` yet.
+A blocking call waits at most **30 minutes in Claude Code 2.1.337 and later** (which moves a call still running at 120 s to a background task and delivers its result when it ends), **170 s in older Claude Code** and **50 s elsewhere**; past that the command keeps running and its result arrives with the next tool call. If your client waits longer, set `POWERSHELL_MCP_TIMEOUT_CEILING` (seconds, max 1800) in the client's `env` block (Claude Code CLI: `claude mcp add -e POWERSHELL_MCP_TIMEOUT_CEILING=120 …`). OpenCode gives up on a tool call after 60 s unless the entry has a `timeout`, so `Register-PwshToOpenCode` sets `"timeout": 180000` and `POWERSHELL_MCP_TIMEOUT_CEILING=170` together on an entry that has no `timeout` yet.
 
 ## Admin work on this machine
 

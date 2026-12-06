@@ -1595,8 +1595,9 @@ Please provide how to update the MCP client configuration to the user.";
             ? timeoutElement.GetInt32()
             : 170;
 
-        // Clamp to valid range
-        timeoutSeconds = Math.Clamp(timeoutSeconds, 0, 170);
+        // Clamp to valid range: the proxy's hard maximum (TimeoutCeiling.HardMaxSeconds,
+        // 30 minutes for a client that moves a long call to the background)
+        timeoutSeconds = Math.Clamp(timeoutSeconds, 0, 1800);
 
         // Extract variables if present
         Dictionary<string, string>? variables = null;

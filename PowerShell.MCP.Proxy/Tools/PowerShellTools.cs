@@ -631,8 +631,8 @@ Rare: git, node, npm, python, dotnet, curl, ssh are unaffected; programs that pr
         McpServer mcpServer,
         [Description("The PowerShell command or pipeline to execute. Multi-line commands (if, loops, try-catch, etc.) are supported.")]
         string pipeline,
-        [Description("Timeout in seconds (default: 170). Automatically capped to what the connected MCP client is known to wait for, so a longer value is silently reduced. On timeout, execution continues in background and result is cached for retrieval on next tool call. PowerShell host prompts (Read-Host, Get-Credential, a missing mandatory parameter) return control immediately as awaiting_input regardless of this value. Use 0 for native CLIs that wait on stdin (e.g., cmd /c pause, ssh, npm login) so the call returns at once instead of waiting out the timeout.")]
-        int timeout_seconds = 170,
+        [Description("Timeout in seconds (default: as long as the connected MCP client is known to wait — up to 30 minutes for a client that moves a long call to the background and delivers its result when it ends, as Claude Code does). Automatically capped to that, so a longer value is silently reduced. On timeout, execution continues in background and result is cached for retrieval on next tool call. PowerShell host prompts (Read-Host, Get-Credential, a missing mandatory parameter) return control immediately as awaiting_input regardless of this value. Use 0 for native CLIs that wait on stdin (e.g., cmd /c pause, ssh, npm login) so the call returns at once instead of waiting out the timeout.")]
+        int timeout_seconds = TimeoutCeiling.UseCeiling,
         [Description("Literal string value injected as $var1 in the pipeline, bypassing the PowerShell parser.")]
         string? var1 = null,
         [Description("Literal string value injected as $var2 in the pipeline, bypassing the PowerShell parser.")]
@@ -658,7 +658,7 @@ Rare: git, node, npm, python, dotnet, curl, ssh are unaffected; programs that pr
         // How long we may block before the DLL has to hand back a timeout
         // depends on how long THIS client is willing to wait, which we can
         // only infer from the identity it gave in the MCP handshake.
-        TimeoutCeiling.ObserveClient(mcpServer?.ClientInfo?.Name);
+        TimeoutCeiling.ObserveClient(mcpServer?.ClientInfo?.Name, mcpServer?.ClientInfo?.Version);
 
         // Build the variables dictionary from the var1…var8 slots. Numbered
         // slots rather than an array: $var3 reads unambiguously in a pipeline
@@ -722,7 +722,7 @@ Rare: git, node, npm, python, dotnet, curl, ssh are unaffected; programs that pr
         // TimeoutCeiling): blocking past what the client will wait for turns
         // a completed pipeline's output into something only a cancellation
         // notification can rescue.
-        timeout_seconds = TimeoutCeiling.Clamp(timeout_seconds, 0);
+        timeout_seconds = TimeoutCeiling.Clamp(TimeoutCeiling.Requested(timeout_seconds), 0);
 
         var var1 = parsedVariables?.GetValueOrDefault("var1");
         var var2 = parsedVariables?.GetValueOrDefault("var2");
@@ -1251,7 +1251,7 @@ Rare: git, node, npm, python, dotnet, curl, ssh are unaffected; programs that pr
         bool is_subagent = false,
         CancellationToken cancellationToken = default)
     {
-        TimeoutCeiling.ObserveClient(mcpServer?.ClientInfo?.Name);
+        TimeoutCeiling.ObserveClient(mcpServer?.ClientInfo?.Name, mcpServer?.ClientInfo?.Version);
 
         // Same delivery guard as execute_command: this tool's whole job is to
         // drain caches, so a response the client no longer listens for takes
