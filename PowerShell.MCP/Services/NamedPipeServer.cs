@@ -693,7 +693,14 @@ public class NamedPipeServer : IDisposable
     /// <summary>
     /// Creates a Named Pipe server
     /// </summary>
-    private NamedPipeServerStream CreateNamedPipeServer()
+    private NamedPipeServerStream CreateNamedPipeServer() => CreateUserOnlyPipe(PipeName);
+
+    /// <summary>
+    /// Creates a server instance of the named pipe <paramref name="pipeName"/>
+    /// that only the current user can open: an owner-only ACL on Windows,
+    /// rw------- on the socket elsewhere. Shared with StatusPipeServer.
+    /// </summary>
+    internal static NamedPipeServerStream CreateUserOnlyPipe(string pipeName)
     {
         if (OperatingSystem.IsWindows())
         {
@@ -704,7 +711,7 @@ public class NamedPipeServer : IDisposable
                 AccessControlType.Allow));
 
             return NamedPipeServerStreamAcl.Create(
-                PipeName,
+                pipeName,
                 PipeDirection.InOut,
                 NamedPipeServerStream.MaxAllowedServerInstances,
                 PipeTransmissionMode.Byte,
@@ -715,7 +722,7 @@ public class NamedPipeServer : IDisposable
         }
 
         var pipeServer = new NamedPipeServerStream(
-            PipeName,
+            pipeName,
             PipeDirection.InOut,
             NamedPipeServerStream.MaxAllowedServerInstances,
             PipeTransmissionMode.Byte,
@@ -724,7 +731,7 @@ public class NamedPipeServer : IDisposable
         // Restrict Unix socket permissions to owner-only (rw-------)
         try
         {
-            var socketPath = Path.Combine(Path.GetTempPath(), $"CoreFxPipe_{PipeName}");
+            var socketPath = Path.Combine(Path.GetTempPath(), $"CoreFxPipe_{pipeName}");
             if (File.Exists(socketPath))
             {
                 File.SetUnixFileMode(socketPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);

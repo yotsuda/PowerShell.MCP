@@ -30,6 +30,10 @@ Gets information about the MCP client that owns this console.
 
 Gets the path to the PowerShell.MCP.Proxy executable for the current platform.
 
+### [Get-MCPSession](Get-MCPSession.md)
+
+Lists the PowerShell.MCP consoles on this machine, the AI session that owns each one, and what it is doing.
+
 ### [Register-PwshToClaudeCode](Register-PwshToClaudeCode.md)
 
 Registers PowerShell.MCP as an MCP server in Claude Code.

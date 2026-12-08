@@ -1705,7 +1705,25 @@ if (-not (Test-Path Variable:global:McpTimer)) {
                         # itself (sudo writes to /dev/tty), where no tee saw it.
                         $mcpMidLine = if ($IsWindows) { [Console]::CursorLeft -gt 0 } else { $null -eq $mcpOutput -or -not [PowerShell.MCP.Services.TeeTextWriter]::AtLineStart }
                         if ($mcpMidLine) { [Console]::WriteLine() }
-                        [Console]::Write($promptText.TrimEnd(' ').TrimEnd('>') + '> ')
+                        # On Windows PSReadLine writes the prompt itself, on this line: its
+                        # ReadLine is still the one that began before the AI's command, and
+                        # it keeps where its prompt ended and what the user had typed. With
+                        # the prompt written here instead, a line typed before the command
+                        # was not drawn again once the prompt changed length (a cd), and the
+                        # next key drew it at the old prompt's column, over the new prompt —
+                        # text the user could not see, which close_console then reported as
+                        # typed (2026-12-02). InvokePrompt draws the prompt, notes where it
+                        # ends and draws the typed text after it. Elsewhere (no PSReadLine)
+                        # and if it fails, the prompt is written as before.
+                        $mcpDrawn = $false
+                        if ($IsWindows -and (Get-Module PSReadLine)) {
+                            try {
+                                $global:McpEngineRenderingPrompt = $true
+                                try { [Microsoft.PowerShell.PSConsoleReadLine]::InvokePrompt($null, [Console]::CursorTop); $mcpDrawn = $true }
+                                finally { $global:McpEngineRenderingPrompt = $false }
+                            } catch { }
+                        }
+                        if (-not $mcpDrawn) { [Console]::Write($promptText.TrimEnd(' ').TrimEnd('>') + '> ') }
                     }
                     catch {
                         try {

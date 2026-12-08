@@ -41,6 +41,7 @@ jobs:
         cp PowerShell.MCP/bin/Release/net8.0/Ude.NetStandard.dll "$MODULE_PATH/"
         cp Staging/PowerShell.MCP.psd1 "$MODULE_PATH/"
         cp Staging/PowerShell.MCP.psm1 "$MODULE_PATH/"
+        cp Staging/PowerShell.MCP.Format.ps1xml "$MODULE_PATH/"
         cp PowerShell.MCP.Proxy/bin/Release/net9.0/osx-arm64/publish/PowerShell.MCP.Proxy "$MODULE_PATH/bin/osx-arm64/"
         chmod +x "$MODULE_PATH/bin/osx-arm64/PowerShell.MCP.Proxy"
 

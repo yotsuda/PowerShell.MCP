@@ -290,9 +290,10 @@ jobs:
           Copy-Item (Join-Path $dllOut 'PowerShell.MCP.dll')    $stage
           Copy-Item (Join-Path $dllOut 'Ude.NetStandard.dll')   $stage
 
-          # Manifest + psm1
+          # Manifest + psm1 + format file
           Copy-Item 'Staging/PowerShell.MCP.psd1' $stage
           Copy-Item 'Staging/PowerShell.MCP.psm1' $stage
+          Copy-Item 'Staging/PowerShell.MCP.Format.ps1xml' $stage
 
           # Licenses / notices
           Copy-Item 'THIRD_PARTY_NOTICES.md' $stage
@@ -383,6 +384,7 @@ jobs:
           $shouldBeUnsigned = @(
             "$stage/PowerShell.MCP.psd1",
             "$stage/PowerShell.MCP.psm1",
+            "$stage/PowerShell.MCP.Format.ps1xml",
             "$stage/Ude.NetStandard.dll"
           )
           foreach ($f in $shouldBeSigned) {
@@ -418,7 +420,7 @@ jobs:
 
           # Representative command surface, including the #50 graceful-degradation
           # entry point (Restart-MCPServer) added in 1.10.1.
-          $required = @('Get-MCPProxyPath','Get-MCPOwner','Restart-MCPServer','Show-TextFiles')
+          $required = @('Get-MCPProxyPath','Get-MCPOwner','Get-MCPSession','Restart-MCPServer','Show-TextFiles')
           $missing = $required | Where-Object { -not (Get-Command $_ -Module PowerShell.MCP -ErrorAction SilentlyContinue) }
           if ($missing) { throw "Assembled module is missing expected commands: $($missing -join ', ')" }
           Write-Host "Command surface OK: $($required -join ', ')"

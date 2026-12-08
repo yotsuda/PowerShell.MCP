@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Configuration>
+  <ViewDefinitions>
+    <View>
+      <Name>PowerShell.MCP.ConsoleSession</Name>
+      <ViewSelectedBy>
+        <TypeName>PowerShell.MCP.ConsoleSession</TypeName>
+      </ViewSelectedBy>
+      <TableControl>
+        <AutoSize />
+        <TableHeaders>
+          <TableColumnHeader><Label>Client</Label></TableColumnHeader>
+          <TableColumnHeader><Label>Session</Label></TableColumnHeader>
+          <TableColumnHeader><Label>Console</Label></TableColumnHeader>
+          <TableColumnHeader><Label>Status</Label></TableColumnHeader>
+          <TableColumnHeader><Label>Command</Label></TableColumnHeader>
+          <TableColumnHeader><Label>Cwd</Label></TableColumnHeader>
+        </TableHeaders>
+        <TableRowEntries>
+          <TableRowEntry>
+            <TableColumnItems>
+              <TableColumnItem>
+                <ScriptBlock>if ($_.Owned) { $_.Client } else { '(unowned)' }</ScriptBlock>
+              </TableColumnItem>
+              <TableColumnItem>
+                <ScriptBlock>
+                  if ($_.Owned) {
+                    $who = if ($_.SessionName) { $_.SessionName } else { "$($_.ProxyPid)" }
+                    if ($_.AgentId -ne 'default') { $who += " $($_.AgentId)" }
+                    $who
+                  }
+                </ScriptBlock>
+              </TableColumnItem>
+              <TableColumnItem>
+                <ScriptBlock>$(if ($_.IsCurrent) { '* ' } else { '' }) + "#$($_.Pid)" + $(if ($_.Name) { " $($_.Name)" } else { '' })</ScriptBlock>
+              </TableColumnItem>
+              <TableColumnItem>
+                <PropertyName>Status</PropertyName>
+              </TableColumnItem>
+              <TableColumnItem>
+                <ScriptBlock>
+                  $text = if ($_.Command) { $_.Command } elseif ($_.Note) { $_.Note } else { '' }
+                  if ($text.Length -gt 50) { $text = $text.Substring(0, 49) + '…' }
+                  $d = $_.Duration
+                  if ($null -ne $d) {
+                    $span = if ($d.TotalHours -ge 1) { '{0}h {1:00}m' -f [int][math]::Floor($d.TotalHours), $d.Minutes }
+                            elseif ($d.TotalMinutes -ge 1) { '{0}m {1:00}s' -f $d.Minutes, $d.Seconds }
+                            else { '{0}s' -f $d.Seconds }
+                    $text = if ($text) { "$text ($span)" } else { "($span)" }
+                  }
+                  $text
+                </ScriptBlock>
+              </TableColumnItem>
+              <TableColumnItem>
+                <PropertyName>Cwd</PropertyName>
+              </TableColumnItem>
+            </TableColumnItems>
+          </TableRowEntry>
+        </TableRowEntries>
+      </TableControl>
+    </View>
+  </ViewDefinitions>
+</Configuration>
