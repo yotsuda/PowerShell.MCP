@@ -145,10 +145,27 @@ public static class ExecutionState
                 _startupPending = false;
             }
 
+            _lastTickUtc = _lastHeartbeat;
+
             // A tick with no command running is the console back at its
             // prompt: a cancelled command, if any, is over.
-            if (!_isBusy) _cancelledPipeline = null;
+            if (!_isBusy && _cancelledPipeline != null)
+            {
+                StallWatch.NoteBackAtPrompt(_cancelledAtUtc);
+                _cancelledPipeline = null;
+            }
         }
+    }
+
+    // The engine's last idle tick (Heartbeat), not the completion heartbeat a
+    // finished command gives: how long the console has not been back at its
+    // prompt. For StallWatch.
+    private static DateTime _lastTickUtc;
+
+    /// <summary>Seconds since the engine last ticked at the prompt; -1 before the first tick.</summary>
+    public static double SecondsSinceTick
+    {
+        get { lock (_lock) { return _lastTickUtc == default ? -1 : (DateTime.UtcNow - _lastTickUtc).TotalSeconds; } }
     }
 
     /// <summary>
@@ -184,6 +201,13 @@ public static class ExecutionState
             _cancelledPipeline = _currentPipeline;
             _cancelledAtUtc = DateTime.UtcNow;
         }
+        StallWatch.Mark("cancel requested");
+    }
+
+    /// <summary>When the cancel in <see cref="CancelledCommand"/> was made; null when there is none.</summary>
+    public static DateTime? CancelledAtUtc
+    {
+        get { lock (_lock) { return _cancelledPipeline == null ? null : _cancelledAtUtc; } }
     }
 
     /// <summary>

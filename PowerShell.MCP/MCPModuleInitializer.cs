@@ -107,6 +107,10 @@ namespace PowerShell.MCP
                     try { _statusPipeServer?.Dispose(); } catch { }
                     _statusPipeServer = new StatusPipeServer();
                     _statusPipeServer.Start();
+
+                    // Writes down a console that does not come back to its
+                    // prompt after a cancel (diagnostics; once per process).
+                    StallWatch.Start();
                 }
 
                 // Open the startup window before the engine can tick: until the

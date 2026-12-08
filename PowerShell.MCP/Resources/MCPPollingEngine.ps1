@@ -1621,7 +1621,11 @@ if (-not (Test-Path Variable:global:McpTimer)) {
                     # Write-Host re-render that used to live here would
                     # duplicate the visible-console output line-for-line
                     # — removed.
+                    # Marks for StallWatch: how far the engine got, should a
+                    # console not come back to its prompt after a cancel.
+                    try { [PowerShell.MCP.Services.StallWatch]::Mark('command started') } catch {}
                     $streamResults = Invoke-CommandWithAllStreams -Command $cmd
+                    try { [PowerShell.MCP.Services.StallWatch]::Mark('command returned') } catch {}
 
                     # Get duration from C# ExecutionState (managed by WaitForResult)
                     $duration = [PowerShell.MCP.Services.ExecutionState]::ElapsedSeconds
@@ -1735,6 +1739,7 @@ if (-not (Test-Path Variable:global:McpTimer)) {
                             [Console]::Write("PS $((Get-Location).Path)> ")
                         } catch { [Console]::Write("PS> ") }
                     }
+                    try { [PowerShell.MCP.Services.StallWatch]::Mark('prompt drawn') } catch {}
 
                     # Refresh AI cwd cache so the pipe server's post-execution
                     # cwd snapshot reflects any Set-Location the pipeline did.
@@ -1750,6 +1755,7 @@ if (-not (Test-Path Variable:global:McpTimer)) {
                         $mcpOutput = try { Format-McpInterruptedOutput -Pipeline $cmd } catch { "⚠ Pipeline interrupted before completion (cancel, Ctrl+C, or exit)" }
                     }
                     [PowerShell.MCP.Services.PowerShellCommunication]::NotifyResultReady($mcpOutput)
+                    try { [PowerShell.MCP.Services.StallWatch]::Mark('result sent') } catch {}
                 }
             }
 
@@ -1807,12 +1813,16 @@ if (-not (Test-Path Variable:global:McpTimer)) {
                         $mcpOutput = try { Format-McpInterruptedOutput -Pipeline $silentCmd } catch { "⚠ Pipeline interrupted before completion (cancel, Ctrl+C, or exit)" }
                     }
                     [PowerShell.MCP.Services.PowerShellCommunication]::NotifySilentResultReady($mcpOutput)
+                    try { [PowerShell.MCP.Services.StallWatch]::Mark('silent result sent') } catch {}
                 }
             }
             } finally {
                 # Restart one-shot timer for next poll
                 # (prevents event accumulation when the main runspace is busy with a user command)
                 $global:McpTimer.Start()
+                # Only for a tick that ran something: every idle tick would
+                # push the marks that matter out of StallWatch's 32.
+                if ($cmd -or $silentCmd) { try { [PowerShell.MCP.Services.StallWatch]::Mark('tick ended, timer restarted') } catch {} }
             }
         } | Out-Null
     $global:McpTimer.Start()
