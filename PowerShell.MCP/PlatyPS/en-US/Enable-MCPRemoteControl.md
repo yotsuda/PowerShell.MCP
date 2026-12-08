@@ -63,7 +63,8 @@ which has no terminal, does not. The console must be one you opened
 (Import-Module PowerShell.MCP), not one a local MCP server is using.
 
 The pairing code is 12 characters (case, dashes and full-width characters do not
-matter) and works for one connection, within 10 minutes. A dropped connection
+matter) and works for one connection, within 10 minutes. A connected session has no
+idle timeout; it lasts until the AI disconnects or either side ends remote control. A dropped connection
 reconnects by itself with a key the pairing handed over (to a listening console even
 before it has noticed the drop; a dialing console redials once it notices, at the
 latest when a running command finishes). When the AI disconnects, a listening console
