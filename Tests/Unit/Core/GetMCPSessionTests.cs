@@ -90,6 +90,36 @@ public class GetMCPSessionTests
         Assert.Equal("", ConsoleObservation.Summarize(""));
     }
 
+    private static readonly DateTime Started = new(2026, 12, 1, 9, 0, 0, DateTimeKind.Utc);
+    private static long Ms(DateTime t) => new DateTimeOffset(t).ToUnixTimeMilliseconds();
+
+    [Fact]
+    public void SessionName_FromClaudeCodesSessionFile()
+    {
+        var json = $$"""{"pid":33900,"sessionId":"x","startedAt":{{Ms(Started.AddSeconds(2))}},"name":"Shosa","nameSource":"user"}""";
+        Assert.Equal("Shosa", ClaudeCodeSessionName.Parse(json, 33900, Started));
+        Assert.Equal("Shosa", ClaudeCodeSessionName.Parse(json, 33900, null));
+    }
+
+    [Fact]
+    public void SessionName_FileOfAnEarlierProcessWithTheSamePid_IsIgnored()
+    {
+        var json = $$"""{"pid":33900,"startedAt":{{Ms(Started.AddDays(-3))}},"name":"Old"}""";
+        Assert.Null(ClaudeCodeSessionName.Parse(json, 33900, Started));
+    }
+
+    [Theory]
+    [InlineData("""{"pid":1,"name":"A"}""")]       // another pid
+    [InlineData("""{"pid":33900}""")]              // no name
+    [InlineData("""{"pid":33900,"name":"  "}""")]  // blank name
+    [InlineData("""{"pid":33900,"name":7}""")]     // not a string
+    [InlineData("""["pid",33900]""")]              // not an object
+    [InlineData("not json")]
+    public void SessionName_IsEmptyWhenTheFileSaysNothingUsable(string json)
+    {
+        Assert.Null(ClaudeCodeSessionName.Parse(json, 33900, Started));
+    }
+
     [Theory]
     [InlineData("claude", @"C:\Users\u\AppData\Local\AnthropicClaude\app-1.0\claude.exe", "Claude Desktop")]
     [InlineData("claude", @"C:\Users\u\.local\bin\claude.exe", "Claude Code")]

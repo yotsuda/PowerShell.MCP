@@ -13,11 +13,19 @@ public static class McpClientName
 {
     private const int MaxDepth = 5;
 
-    public static string? Resolve(int proxyPid)
+    public static string? Resolve(int proxyPid) => Find(proxyPid).Name;
+
+    /// <summary>
+    /// The client's name and the process it was recognized in (null when it
+    /// was not recognized and the name is the proxy's own process name).
+    /// </summary>
+    internal readonly record struct Client(string? Name, Process? Process);
+
+    internal static Client Find(int proxyPid)
     {
         Process? proxy;
         try { proxy = Process.GetProcessById(proxyPid); }
-        catch { return null; }
+        catch { return default; }
 
         try
         {
@@ -27,7 +35,7 @@ public static class McpClientName
                 var name = SafeName(current);
                 var path = SafePath(current);
                 var match = Classify(name, path);
-                if (match != null) return match;
+                if (match != null) return new Client(match, current);
                 current = GetParent(current);
             }
         }
@@ -35,7 +43,7 @@ public static class McpClientName
         {
             // Process lookup is best effort.
         }
-        return SafeName(proxy) is { Length: > 0 } n ? n : null;
+        return new Client(SafeName(proxy) is { Length: > 0 } n ? n : null, null);
     }
 
     /// <summary>

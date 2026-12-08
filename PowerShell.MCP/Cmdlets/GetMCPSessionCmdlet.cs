@@ -35,7 +35,7 @@ public sealed class GetMCPSessionCmdlet : PSCmdlet
             .ToArray();
         try { Task.WaitAll(probes); } catch { /* each probe handles its own failure */ }
 
-        var clientNames = new Dictionary<int, string?>();
+        var clients = new Dictionary<int, (string? Client, string? SessionName)>();
         var sessions = new List<ConsoleSession>();
         for (int i = 0; i < consoles.Count; i++)
         {
@@ -49,9 +49,10 @@ public sealed class GetMCPSessionCmdlet : PSCmdlet
             };
             if (c.ProxyPid is int proxyPid)
             {
-                if (!clientNames.TryGetValue(proxyPid, out var client))
-                    clientNames[proxyPid] = client = McpClientName.Resolve(proxyPid);
-                session.Client = client;
+                if (!clients.TryGetValue(proxyPid, out var client))
+                    clients[proxyPid] = client = ResolveClient(proxyPid);
+                session.Client = client.Client;
+                session.SessionName = client.SessionName;
             }
             var json = probes[i].IsCompletedSuccessfully ? probes[i].Result : null;
             if (json != null) ApplyStatus(session, json);
@@ -67,6 +68,16 @@ public sealed class GetMCPSessionCmdlet : PSCmdlet
         {
             WriteObject(s);
         }
+    }
+
+    /// <summary>The client behind a proxy and, for Claude Code, the conversation's name.</summary>
+    private static (string? Client, string? SessionName) ResolveClient(int proxyPid)
+    {
+        var client = McpClientName.Find(proxyPid);
+        var sessionName = client is { Name: "Claude Code", Process: { } process }
+            ? ClaudeCodeSessionName.Of(process)
+            : null;
+        return (client.Name, sessionName);
     }
 
     /// <summary>Reads the one message a console's status pipe sends; null when there is none.</summary>

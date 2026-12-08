@@ -9,6 +9,13 @@ namespace PowerShell.MCP
         /// <summary>The MCP client behind the owning proxy (Claude Code, Claude Desktop, VS Code, Cursor, ...); empty while unowned.</summary>
         public string? Client { get; set; }
 
+        /// <summary>
+        /// The conversation's name, for Claude Code only (as set with /rename),
+        /// read from Claude Code's own session file; empty when it has none or
+        /// it cannot be read.
+        /// </summary>
+        public string? SessionName { get; set; }
+
         /// <summary>PID of the owning proxy, one per AI session; empty while unowned.</summary>
         public int? ProxyPid { get; set; }
 

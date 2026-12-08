@@ -23,7 +23,13 @@
                 <ScriptBlock>if ($_.Owned) { $_.Client } else { '(unowned)' }</ScriptBlock>
               </TableColumnItem>
               <TableColumnItem>
-                <ScriptBlock>if ($_.Owned) { "$($_.ProxyPid) $($_.AgentId)" }</ScriptBlock>
+                <ScriptBlock>
+                  if ($_.Owned) {
+                    $who = if ($_.SessionName) { $_.SessionName } else { "$($_.ProxyPid)" }
+                    if ($_.AgentId -ne 'default') { $who += " $($_.AgentId)" }
+                    $who
+                  }
+                </ScriptBlock>
               </TableColumnItem>
               <TableColumnItem>
                 <ScriptBlock>$(if ($_.IsCurrent) { '* ' } else { '' }) + "#$($_.Pid)" + $(if ($_.Name) { " $($_.Name)" } else { '' })</ScriptBlock>

@@ -33,6 +33,11 @@ Returns one object per PowerShell.MCP console. Consoles of the same AI session s
 AgentId (AgentId is "default" for the main agent and "sa-..." for a sub-agent). Unowned consoles,
 such as one you opened yourself and no AI has claimed yet, are listed last.
 
+For Claude Code, SessionName is the conversation's name (as set with /rename), and the Session
+column shows it in place of ProxyPid. It is read from Claude Code's own session file
+(~/.claude/sessions/<pid>.json, or under CLAUDE_CONFIG_DIR), which is not a documented interface;
+when the file is missing or its format changes, SessionName is empty and ProxyPid is shown.
+
 Each object tells the console's status and, while a command runs, the command (its first line, up
 to 120 characters) and how long it has been running:
 
@@ -59,14 +64,15 @@ POWERSHELL_MCP_PIPE_NAME.
 
 Get-MCPSession
 
-Client      Session       Console           Status        Command                                      Cwd
-------      -------       -------           ------        -------                                      ---
-Claude Code 40372 default #40164 Etna       AwaitingInput Read-Host 'Deploy to production? (y/n)' (19s) C:\Users\me
-Claude Code 40372 default * #48688 K2       Busy          Get-MCPSession (0s)                          C:\Users\me
-Claude Code 40372 default #51112 Vesuvius   Busy          Invoke-Pester (3m 05s)                       C:\MyProj\App
-(unowned)                 #44212            Standby                                                    C:\Users\me
+Client      Session  Console         Status        Command                                      Cwd
+------      -------  -------         ------        -------                                      ---
+Claude Code Billing  #40164 Etna     AwaitingInput Read-Host 'Deploy to production? (y/n)' (19s) C:\MyProj\Billing
+Claude Code Docs     * #48688 K2     Busy          Get-MCPSession (0s)                          C:\Users\me
+Claude Code 51320    #51112 Vesuvius Busy          Invoke-Pester (3m 05s)                       C:\MyProj\App
+(unowned)            #44212          Standby                                                    C:\Users\me
 
-The asterisk marks the console the command runs in.
+The asterisk marks the console the command runs in. The third console belongs to a conversation
+with no name, shown by its ProxyPid. A sub-agent's console adds its AgentId, as in "Docs sa-1".
 
 ### EXAMPLE 2
 
@@ -89,7 +95,7 @@ This cmdlet supports the common parameters: -Debug, -ErrorAction, -ErrorVariable
 
 ### PowerShell.MCP.ConsoleSession
 
-Client, ProxyPid, AgentId, Pid, Name, Status, Command, Duration, Cwd, Note, Version, IsCurrent
+Client, SessionName, ProxyPid, AgentId, Pid, Name, Status, Command, Duration, Cwd, Note, Version, IsCurrent
 and Owned properties.
 
 ## NOTES
