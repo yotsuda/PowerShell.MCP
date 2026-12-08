@@ -173,7 +173,7 @@ if (-not (Test-Path Variable:global:McpTimer)) {
                         Write-Host "This window closes in $mcpCloseMin min unless another AI session connects or you run a command in it." -ForegroundColor Yellow
                     }
                     [Console]::WriteLine()
-                    try { $global:McpEngineRenderingPrompt = $true; try { $p = & { prompt } } finally { $global:McpEngineRenderingPrompt = $false }; [Console]::Write($p.TrimEnd(' ').TrimEnd('>') + '> ') } catch { [Console]::Write("PS $((Get-Location).Path)> ") }
+                    try { $global:McpEngineRenderingPrompt = $true; try { $p = & { prompt } } finally { $global:McpEngineRenderingPrompt = $false }; $pt = $p -join ''; [Console]::Write($(if ($pt) { $pt } else { 'PS> ' })) } catch { [Console]::Write("PS $((Get-Location).Path)> ") }
                 }
             }
 
@@ -201,7 +201,7 @@ if (-not (Test-Path Variable:global:McpTimer)) {
                         Write-Host $mcpNotice.Item1 -ForegroundColor $mcpNotice.Item2
                     }
                     [Console]::WriteLine()
-                    try { $global:McpEngineRenderingPrompt = $true; try { $p = & { prompt } } finally { $global:McpEngineRenderingPrompt = $false }; [Console]::Write(($p -join '').TrimEnd(' ').TrimEnd('>') + '> ') } catch { [Console]::Write("PS $((Get-Location).Path)> ") }
+                    try { $global:McpEngineRenderingPrompt = $true; try { $p = & { prompt } } finally { $global:McpEngineRenderingPrompt = $false }; $pt = $p -join ''; [Console]::Write($(if ($pt) { $pt } else { 'PS> ' })) } catch { [Console]::Write("PS $((Get-Location).Path)> ") }
                 }
             } catch {}
 
@@ -1588,8 +1588,12 @@ if (-not (Test-Path Variable:global:McpTimer)) {
                     try {
                         $global:McpEngineRenderingPrompt = $true
                         try { $promptText = & { prompt } } finally { $global:McpEngineRenderingPrompt = $false }
-                        $cleanPrompt = $promptText.TrimEnd(' ').TrimEnd('>')
-                        [Console]::Write("${cleanPrompt}> ")
+                        # The prompt as the prompt function returns it: the
+                        # default already ends in "> ", and a themed one
+                        # (❯, or a ">" followed by a colour reset) must not
+                        # get a second one (#64).
+                        $promptText = $promptText -join ''
+                        [Console]::Write($(if ($promptText) { $promptText } else { 'PS> ' }))
                     }
                     catch {
                         [Console]::Write("PS $((Get-Location).Path)> ")
@@ -1723,7 +1727,7 @@ if (-not (Test-Path Variable:global:McpTimer)) {
                                 finally { $global:McpEngineRenderingPrompt = $false }
                             } catch { }
                         }
-                        if (-not $mcpDrawn) { [Console]::Write($promptText.TrimEnd(' ').TrimEnd('>') + '> ') }
+                        if (-not $mcpDrawn) { $promptText = $promptText -join ''; [Console]::Write($(if ($promptText) { $promptText } else { 'PS> ' })) }
                     }
                     catch {
                         try {

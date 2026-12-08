@@ -164,7 +164,7 @@ public class PowerShellTools
         var escaped = message.Replace("'", "''");
         await powerShellService.ExecuteSilentAsync(
             pipeName,
-            $"[Console]::WriteLine(); [Console]::WriteLine(); Write-Host '{escaped}' -ForegroundColor Green; [Console]::WriteLine(); try {{ $p = & {{ prompt }}; [Console]::Write($p.TrimEnd(' ').TrimEnd('>') + '> ' + \"`e[0K\") }} catch {{ [Console]::Write(\"PS $((Get-Location).Path)> `e[0K\") }}",
+            $"[Console]::WriteLine(); [Console]::WriteLine(); Write-Host '{escaped}' -ForegroundColor Green; [Console]::WriteLine(); try {{ $p = (& {{ prompt }}) -join ''; if (-not $p) {{ $p = 'PS> ' }}; [Console]::Write($p + \"`e[0K\") }} catch {{ [Console]::Write(\"PS $((Get-Location).Path)> `e[0K\") }}",
             cancellationToken);
     }
 
