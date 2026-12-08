@@ -130,11 +130,20 @@ function Get-ClaudeDesktopConfigPath {
 
     # Store versions before 3.1623: %APPDATA% virtualized into the package's
     # LocalCache. A version updated but not launched since is also here; its
-    # first launch moves the file along with the rest.
+    # first launch moves the file along with the rest. Virtualization reads the
+    # LocalCache copy when there is one and the real %APPDATA% file otherwise,
+    # so a config that lives in %APPDATA%\Claude (and none in LocalCache) is
+    # the one the app reads: write there. A new LocalCache file would shadow
+    # it, and the app would lose every other server (#62).
+    $appDataFile = Join-Path $env:APPDATA 'Claude' $fileName
     $package = Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'Packages') -Directory -Filter 'Claude_*' -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($package) { return Join-Path $package.FullName 'LocalCache\Roaming\Claude' $fileName }
+    if ($package) {
+        $localCacheFile = Join-Path $package.FullName 'LocalCache\Roaming\Claude' $fileName
+        if (-not (Test-Path -LiteralPath $localCacheFile) -and (Test-Path -LiteralPath $appDataFile)) { return $appDataFile }
+        return $localCacheFile
+    }
 
-    return Join-Path $env:APPDATA 'Claude' $fileName
+    return $appDataFile
 }
 
 <#
@@ -157,7 +166,8 @@ function Get-ClaudeDesktopConfigPath {
     The file is found where the installed Claude Desktop reads it. On Windows
     that is %LOCALAPPDATA%\Claude-Data\claude_<id>\ for the Microsoft Store
     version from 3.1623 on, the package's LocalCache\Roaming\Claude\ for older
-    Store versions, and %APPDATA%\Claude\ otherwise.
+    Store versions (unless the file is in %APPDATA%\Claude\ and not there,
+    which is then the one the app reads), and %APPDATA%\Claude\ otherwise.
 
     A file that is not valid JSON is left unchanged, with an error. The new
     content is written to a temporary file first and then moved over the old

@@ -410,6 +410,21 @@ Describe "Get-ClaudeDesktopConfigPath" -Skip:(-not $IsWindows) {
         Get-ClaudeDesktopConfigPath | Should -BeExactly $script:localCacheFile
     }
 
+    It "uses %APPDATA%\Claude for a Store version before 3.1623 when only that has the file (#62)" {
+        New-Item -ItemType Directory -Path (Join-Path $env:LOCALAPPDATA 'Packages' 'Claude_pzs8sxrjxfjjc') -Force | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $env:LOCALAPPDATA 'Claude-Data') -Force | Out-Null
+        New-ConfigFile $script:appDataFile
+
+        Get-ClaudeDesktopConfigPath | Should -BeExactly $script:appDataFile
+    }
+
+    It "keeps the package's LocalCache file when both have one" {
+        New-ConfigFile $script:localCacheFile
+        New-ConfigFile $script:appDataFile
+
+        Get-ClaudeDesktopConfigPath | Should -BeExactly $script:localCacheFile
+    }
+
     It "uses %APPDATA%\Claude when the Store version is not installed" {
         Get-ClaudeDesktopConfigPath | Should -BeExactly $script:appDataFile
     }

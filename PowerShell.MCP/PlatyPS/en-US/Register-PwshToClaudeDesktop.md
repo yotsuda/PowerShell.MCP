@@ -43,7 +43,9 @@ reads the same settings as the Claude Code CLI; register it there with Register-
 
 The file is found where the installed Claude Desktop reads it. On Windows that is
 %LOCALAPPDATA%\Claude-Data\claude_<id>\ for the Microsoft Store version from 3.1623 on, the
-package's LocalCache\Roaming\Claude\ for older Store versions, and %APPDATA%\Claude\ otherwise.
+package's LocalCache\Roaming\Claude\ for older Store versions (unless the file is in
+%APPDATA%\Claude\ and not there, which is then the one the app reads), and %APPDATA%\Claude\
+otherwise.
 -ConfigPath names the file directly.
 
 A file that is not valid JSON is left unchanged, with an error. The new content is written to a
