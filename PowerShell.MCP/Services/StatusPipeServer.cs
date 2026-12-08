@@ -78,9 +78,9 @@ internal sealed class StatusPipeServer : IDisposable
 }
 
 /// <summary>
-/// Builds the status message the status pipe sends. Reads the same state the
-/// control pipe's get_status reads, from the pipe thread and without the
-/// runspace, but changes none of it.
+/// Builds the status message the status pipe sends. Classifies the console
+/// through <see cref="ConsoleState"/>, as the control pipe's get_status does,
+/// from the pipe thread and without the runspace, and changes nothing.
 /// </summary>
 internal static class ConsoleObservation
 {
@@ -97,10 +97,11 @@ internal static class ConsoleObservation
         // A console under remote control belongs to that session: say so, and
         // nothing about what runs in it, as the control pipe does for a local
         // client.
-        if (RemoteControl.IsActive)
+        var state = ConsoleState.Read();
+        if (state.Kind == ConsoleStateKind.Remote)
         {
             info["status"] = "remote";
-            info["note"] = RemoteControl.Describe();
+            info["note"] = state.RemoteReason;
             return JsonSerializer.Serialize(info);
         }
 
@@ -113,52 +114,48 @@ internal static class ConsoleObservation
             return JsonSerializer.Serialize(info);
         }
 
-        switch (ExecutionState.Status)
-        {
-            case "busy":
-                info["pipeline"] = Summarize(ExecutionState.CurrentPipeline);
-                info["duration"] = Math.Round(ExecutionState.ElapsedSeconds, 1);
-                if (PowerShellCommunication.IsAwaitingInput)
-                {
-                    info["status"] = "awaiting_input";
-                    info["note"] = PowerShellCommunication.AwaitingPromptText;
-                }
-                else
-                {
-                    info["status"] = "busy";
-                    if (ExecutionState.CancelledCommand is not null) info["note"] = "cancelling";
-                }
-                break;
+        Describe(state, info);
+        return JsonSerializer.Serialize(info);
+    }
 
-            case "completed":
+    /// <summary>Adds status, pipeline, duration and note for a console state other than Remote.</summary>
+    internal static void Describe(ConsoleState state, IDictionary<string, object?> info)
+    {
+        switch (state.Kind)
+        {
+            case ConsoleStateKind.AwaitingInput:
+                info["status"] = "awaiting_input";
+                info["note"] = state.PromptText;
+                break;
+            case ConsoleStateKind.Running:
+                info["status"] = "busy";
+                if (state.Cancelled is not null) info["note"] = "cancelling";
+                break;
+            case ConsoleStateKind.CancelUnwinding:
+                info["status"] = "busy";
+                info["note"] = "cancelling";
+                break;
+            case ConsoleStateKind.Completed:
                 // The AI's command finished while it was away; its output waits
                 // to be picked up.
                 info["status"] = "completed";
-                info["note"] = $"{ExecutionState.PeekCachedOutputs().Count} result(s) not yet read";
-                break;
-
+                info["note"] = $"{state.CachedCount} result(s) not yet read";
+                return;
+            case ConsoleStateKind.Ready:
+                info["status"] = "standby";
+                return;
+            case ConsoleStateKind.UserCommand:
+                // No heartbeat: the user is running something at the prompt.
+                info["status"] = "user_command";
+                info["duration"] = Math.Round(state.Duration, 1);
+                return;
             default:
-                if (ExecutionState.IsRunspaceAvailable)
-                {
-                    info["status"] = "standby";
-                }
-                else if (ExecutionState.CancelledCommand is { } cancelled)
-                {
-                    info["status"] = "busy";
-                    info["pipeline"] = Summarize(cancelled.Pipeline);
-                    info["duration"] = Math.Round(ExecutionState.UserCommandElapsedSeconds, 1);
-                    info["note"] = "cancelling";
-                }
-                else
-                {
-                    // No heartbeat: the user is running something at the prompt.
-                    info["status"] = "user_command";
-                    info["duration"] = Math.Round(ExecutionState.UserCommandElapsedSeconds, 1);
-                }
-                break;
+                info["status"] = "unknown";
+                return;
         }
-
-        return JsonSerializer.Serialize(info);
+        // A command of the AI's, running or being cancelled.
+        info["pipeline"] = Summarize(state.Pipeline ?? "");
+        info["duration"] = Math.Round(state.Duration, 1);
     }
 
     private const int MaxCommandLength = 120;

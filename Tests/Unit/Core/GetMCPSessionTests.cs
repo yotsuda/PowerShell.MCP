@@ -79,6 +79,34 @@ public class GetMCPSessionTests
     }
 
     [Fact]
+    public void Describe_TurnsTheSharedConsoleStateIntoTheStatusMessage()
+    {
+        var cases = new (ConsoleState State, string Status, string? Pipeline, string? Note, double? Duration)[]
+        {
+            (new(ConsoleStateKind.Running, "Invoke-Pester", 3.04), "busy", "Invoke-Pester", null, 3.0),
+            (new(ConsoleStateKind.Running, "Invoke-Pester", 3, Cancelled: ("Invoke-Pester", 1)), "busy", "Invoke-Pester", "cancelling", 3.0),
+            (new(ConsoleStateKind.AwaitingInput, "Read-Host 'Go?'", 19, PromptText: "Go?"), "awaiting_input", "Read-Host 'Go?'", "Go?", 19.0),
+            (new(ConsoleStateKind.CancelUnwinding, "npm test", 5, Cancelled: ("npm test", 5)), "busy", "npm test", "cancelling", 5.0),
+            (new(ConsoleStateKind.Completed, CachedCount: 2), "completed", null, "2 result(s) not yet read", null),
+            (new(ConsoleStateKind.Ready), "standby", null, null, null),
+            (new(ConsoleStateKind.UserCommand, Duration: 42.26), "user_command", null, null, 42.3),
+        };
+
+        foreach (var c in cases)
+        {
+            var info = new Dictionary<string, object?>();
+            ConsoleObservation.Describe(c.State, info);
+
+            Assert.Equal(c.Status, info["status"]);
+            Assert.Equal(c.Pipeline, info.GetValueOrDefault("pipeline"));
+            Assert.Equal(c.Note, info.GetValueOrDefault("note"));
+            Assert.Equal(c.Duration, info.GetValueOrDefault("duration") as double?);
+            // Every status the pipe sends is one Get-MCPSession knows.
+            Assert.NotEqual("Unknown", GetMCPSessionCmdlet.MapStatus(c.Status));
+        }
+    }
+
+    [Fact]
     public void Summarize_KeepsPipesAndMarksWhatWasLeftOut()
     {
         Assert.Equal("Get-ChildItem | Sort-Object Length", ConsoleObservation.Summarize("Get-ChildItem | Sort-Object Length"));
