@@ -1,6 +1,6 @@
 ---
 document type: cmdlet
-external help file: PowerShell.MCP-Help.xml
+external help file: PowerShell.MCP.dll-Help.xml
 HelpUri: ''
 Locale: ja-JP
 Module Name: PowerShell.MCP
