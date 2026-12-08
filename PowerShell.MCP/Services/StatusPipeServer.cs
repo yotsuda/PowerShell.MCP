@@ -21,13 +21,11 @@ namespace PowerShell.MCP.Services;
 /// Its name carries only the pwsh PID, so it stays the same while the
 /// console changes owners; the owner is read from the control pipe's name.
 /// <para>
-/// TODO before merging: on Linux/macOS a pwsh that is killed leaves this
-/// pipe's socket file (CoreFxPipe_{base}-status.{pid}) behind in the temp
-/// directory. The proxy's ConsoleSessionManager.SweepOrphanedSockets removes
-/// only control pipe sockets (names of four or more segments), so these are
-/// never removed. Get-MCPSession is not misled by them (it probes only
-/// consoles whose control pipe exists), but they pile up. Fix: have the
-/// sweep also remove "{base}-status.{pid}" when that pid is dead.
+/// On Linux/macOS the socket file (CoreFxPipe_{base}-status.{pid}) outlives a
+/// pwsh that is killed; the proxy removes it with the console's control
+/// socket (ConsoleSessionManager.RemoveStaleSocket and SweepOrphanedSockets).
+/// The proxy spells the name itself, so keep PipeNameFor in step with
+/// ConsoleSessionManager.StatusPipeNameFor.
 /// </para>
 /// </summary>
 internal sealed class StatusPipeServer : IDisposable

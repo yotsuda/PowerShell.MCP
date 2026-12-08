@@ -394,9 +394,6 @@ public class ConsoleSessionManager
     /// <param name="agentId">If specified with proxyPid, only returns pipes for this agent (format: {name}.{proxyPid}.{agentId}.*)</param>
     public IEnumerable<string> EnumeratePipes(int? proxyPid = null, string? agentId = null)
     {
-        IEnumerable<string> paths;
-        bool isWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
-
         // Build filter pattern based on proxyPid and agentId
         string filterPattern;
         if (proxyPid.HasValue && agentId != null)
@@ -407,6 +404,20 @@ public class ConsoleSessionManager
             // "PSMCP.*", not "PSMCP*": the latter also matches another base
             // name that starts the same way (PSMCPDEV.*).
             filterPattern = $"{DefaultPipeName}.*";
+        return ScanPipes(filterPattern);
+    }
+
+    /// <summary>
+    /// A console's read-only status pipe for Get-MCPSession:
+    /// {name}-status.{pwshPid}. Must match the module's
+    /// StatusPipeServer.PipeNameFor.
+    /// </summary>
+    internal static string StatusPipeNameFor(string pipeBaseName, int pwshPid) => $"{pipeBaseName}-status.{pwshPid}";
+
+    private static IEnumerable<string> ScanPipes(string filterPattern)
+    {
+        IEnumerable<string> paths;
+        bool isWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
 
         try
         {
@@ -496,20 +507,29 @@ public class ConsoleSessionManager
         bool? isUnix = null, IReadOnlyList<string>? directories = null)
     {
         if (!(isUnix ?? !RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) || isProcessAlive(pid)) return;
+        // The console's status pipe goes with it ({name}-status.{pid}; the
+        // status pipe's own name has no further status pipe).
+        var baseName = pipeName.Split('.')[0];
+        var names = baseName.EndsWith("-status", StringComparison.Ordinal)
+            ? new[] { pipeName }
+            : new[] { pipeName, StatusPipeNameFor(baseName, pid) };
         foreach (var dir in directories ?? UnixSocketDirectories())
         {
-            try
+            foreach (var name in names)
             {
-                var path = Path.Combine(dir, "CoreFxPipe_" + pipeName);
-                if (File.Exists(path))
+                try
                 {
-                    File.Delete(path);
-                    Console.Error.WriteLine($"[INFO] ConsoleSessionManager: Removed stale socket '{path}'");
+                    var path = Path.Combine(dir, "CoreFxPipe_" + name);
+                    if (File.Exists(path))
+                    {
+                        File.Delete(path);
+                        Console.Error.WriteLine($"[INFO] ConsoleSessionManager: Removed stale socket '{path}'");
+                    }
                 }
-            }
-            catch (Exception ex)
-            {
-                Console.Error.WriteLine($"[WARN] ConsoleSessionManager: Could not remove stale socket for '{pipeName}': {ex.Message}");
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine($"[WARN] ConsoleSessionManager: Could not remove stale socket for '{name}': {ex.Message}");
+                }
             }
         }
     }
@@ -525,7 +545,9 @@ public class ConsoleSessionManager
     public void SweepOrphanedSockets()
     {
         if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-            SweepOrphanedSockets(EnumeratePipes(), ProxyPid, ClosedConsoleNotices.IsProcessAlive);
+            SweepOrphanedSockets(
+                EnumeratePipes().Concat(ScanPipes(StatusPipeNameFor(DefaultPipeName, 0)[..^1] + "*")),
+                ProxyPid, ClosedConsoleNotices.IsProcessAlive);
     }
 
     /// <param name="isUnix">Tests only: overrides the platform check.</param>
@@ -535,12 +557,21 @@ public class ConsoleSessionManager
     {
         foreach (var pipeName in pipeNames)
         {
+            var segments = pipeName.Split('.');
+
+            // A status pipe, {name}-status.{pwshPid}: gone with its console.
+            // Removing a dead console's control socket takes this one too, but
+            // one whose control socket went first (an earlier proxy version
+            // removed only that) would otherwise stay for good.
+            if (segments.Length == 2 && segments[0].EndsWith("-status", StringComparison.Ordinal))
+            {
+                if (int.TryParse(segments[1], out var consolePid))
+                    RemoveStaleSocket(pipeName, consolePid, isProcessAlive, isUnix, directories);
+                continue;
+            }
+
             // Owned: {name}.{proxyPid}.{agentId}.{pwshPid}. Unowned pipes are
             // looked at by the discovery itself.
-            // TODO (feature/get-mcp-session): a dead console's status pipe,
-            // {name}-status.{pwshPid}, is not swept here and its socket stays
-            // behind. See StatusPipeServer.
-            var segments = pipeName.Split('.');
             if (segments.Length < 4
                 || !int.TryParse(segments[1], out var proxyPid)
                 || !int.TryParse(segments[^1], out var pwshPid))

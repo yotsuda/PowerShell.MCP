@@ -118,6 +118,45 @@ public class StaleSocketTests : IDisposable
         Assert.True(File.Exists(unowned));
     }
 
+    // ---- The status pipe (Get-MCPSession) goes with its console ----
+
+    [Fact]
+    public void A_dead_consoles_status_socket_goes_with_its_control_socket()
+    {
+        var control = Socket("PSMCP.100.default.400");
+        var status = Socket("PSMCP-status.400");
+        var otherStatus = Socket("PSMCP-status.401");
+
+        ConsoleSessionManager.RemoveStaleSocket("PSMCP.100.default.400", 400, _ => false, isUnix: true, directories: [_dir]);
+
+        Assert.False(File.Exists(control));
+        Assert.False(File.Exists(status));
+        Assert.True(File.Exists(otherStatus));
+    }
+
+    [Fact]
+    public void A_status_socket_left_alone_is_swept_once_its_console_is_dead()
+    {
+        // Its control socket was removed by an earlier proxy version, which
+        // knew nothing of status pipes.
+        var dead = Socket("PSMCP-status.410");
+        var alive = Socket("PSMCP-status.411");
+
+        ConsoleSessionManager.SweepOrphanedSockets(["PSMCP-status.410", "PSMCP-status.411"], ownProxyPid: 999,
+            isProcessAlive: pid => pid == 411, isUnix: true, directories: [_dir]);
+
+        Assert.False(File.Exists(dead));
+        Assert.True(File.Exists(alive));
+    }
+
+    [Fact]
+    public void Status_pipe_name_matches_the_module()
+    {
+        Assert.Equal(
+            PowerShell.MCP.Services.StatusPipeServer.PipeNameFor(1234),
+            ConsoleSessionManager.StatusPipeNameFor(PowerShell.MCP.Services.NamedPipeServer.BasePipeName, 1234));
+    }
+
     [Fact]
     public void A_dead_pipe_is_reported_once_until_it_is_in_use_again()
     {
