@@ -64,15 +64,25 @@ POWERSHELL_MCP_PIPE_NAME.
 
 Get-MCPSession
 
-Client      Session  Console         Status        Command                                      Cwd
-------      -------  -------         ------        -------                                      ---
-Claude Code Billing  #40164 Etna     AwaitingInput Read-Host 'Deploy to production? (y/n)' (19s) C:\MyProj\Billing
-Claude Code Docs     * #48688 K2     Busy          Get-MCPSession (0s)                          C:\Users\me
-Claude Code 51320    #51112 Vesuvius Busy          Invoke-Pester (3m 05s)                       C:\MyProj\App
-(unowned)            #44212          Standby                                                    C:\Users\me
+   Client: Claude Code
 
-The asterisk marks the console the command runs in. The third console belongs to a conversation
-with no name, shown by its ProxyPid. A sub-agent's console adds its AgentId, as in "Docs sa-1".
+Session Console         Status        Command                                      Cwd
+------- -------         ------        -------                                      ---
+Billing #40164 Etna     AwaitingInput Read-Host 'Deploy to production? (y/n)' (19s) C:\MyProj\Billing
+Docs    * #48688 K2     Busy          Get-MCPSession (0s)                          C:\Users\me
+51320   #51112 Vesuvius Busy          Invoke-Pester (3m 05s)                       C:\MyProj\App
+
+   Client: (unowned)
+
+Session Console         Status        Command                                      Cwd
+------- -------         ------        -------                                      ---
+        #44212          Standby                                                    C:\Users\me
+
+Consoles are grouped by client and, within a client, listed by session (named ones by name,
+then the others by ProxyPid) and by console; unowned consoles come last. The asterisk marks the
+console the command runs in. The third console belongs to a conversation with no name, shown by
+its ProxyPid. A sub-agent's console follows its session's main agent and adds its AgentId, as in
+"Docs sa-1".
 
 ### EXAMPLE 2
 

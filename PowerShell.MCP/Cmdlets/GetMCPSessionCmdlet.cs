@@ -59,16 +59,24 @@ public sealed class GetMCPSessionCmdlet : PSCmdlet
             sessions.Add(session);
         }
 
-        // Owned consoles grouped by session, unowned ones last.
-        foreach (var s in sessions
-            .OrderBy(s => s.ProxyPid.HasValue ? 0 : 1)
-            .ThenBy(s => s.ProxyPid)
-            .ThenBy(s => s.AgentId == "default" ? "" : s.AgentId, StringComparer.Ordinal)
-            .ThenBy(s => s.Pid))
-        {
-            WriteObject(s);
-        }
+        foreach (var s in Order(sessions)) WriteObject(s);
     }
+
+    /// <summary>
+    /// The order the table view groups by: owned consoles by client, then by
+    /// session (named ones by name, then unnamed ones by ProxyPid), the main
+    /// agent before its sub-agents, then by console PID; unowned ones last.
+    /// The view's GroupBy only starts a new group where the value changes, so
+    /// the grouping has to be the order of the output.
+    /// </summary>
+    internal static IEnumerable<ConsoleSession> Order(IEnumerable<ConsoleSession> sessions) => sessions
+        .OrderBy(s => s.Owned ? 0 : 1)
+        .ThenBy(s => s.Client ?? "", StringComparer.OrdinalIgnoreCase)
+        .ThenBy(s => s.SessionName is null ? 1 : 0)
+        .ThenBy(s => s.SessionName ?? "", StringComparer.CurrentCultureIgnoreCase)
+        .ThenBy(s => s.ProxyPid)
+        .ThenBy(s => s.AgentId == "default" ? "" : s.AgentId, StringComparer.Ordinal)
+        .ThenBy(s => s.Pid);
 
     /// <summary>The client behind a proxy and, for Claude Code, the conversation's name.</summary>
     private static (string? Client, string? SessionName) ResolveClient(int proxyPid)

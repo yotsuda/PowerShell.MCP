@@ -107,6 +107,26 @@ public class GetMCPSessionTests
     }
 
     [Fact]
+    public void Order_GroupsByClientThenSessionThenConsole_UnownedLast()
+    {
+        ConsoleSession S(int pid, string? client, int? proxy, string? agent = "default", string? name = null) =>
+            new() { Pid = pid, Client = client, ProxyPid = proxy, AgentId = proxy is null ? null : agent, SessionName = name };
+
+        var ordered = GetMCPSessionCmdlet.Order(new[]
+        {
+            S(1, null, null),                               // unowned
+            S(2, "VS Code", 300),
+            S(3, "Claude Code", 200),                       // unnamed session
+            S(4, "Claude Code", 100, name: "shosa"),
+            S(5, "Claude Code", 400, name: "Cantoria"),
+            S(6, "Claude Code", 100, "sa-1", "shosa"),      // sub-agent of shosa
+            S(7, "Claude Code", 100, name: "shosa"),
+        }).Select(s => s.Pid);
+
+        Assert.Equal(new[] { 5, 4, 7, 6, 3, 2, 1 }, ordered);
+    }
+
+    [Fact]
     public void Summarize_KeepsPipesAndMarksWhatWasLeftOut()
     {
         Assert.Equal("Get-ChildItem | Sort-Object Length", ConsoleObservation.Summarize("Get-ChildItem | Sort-Object Length"));

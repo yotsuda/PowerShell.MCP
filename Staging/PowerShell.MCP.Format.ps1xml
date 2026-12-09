@@ -6,10 +6,15 @@
       <ViewSelectedBy>
         <TypeName>PowerShell.MCP.ConsoleSession</TypeName>
       </ViewSelectedBy>
+      <!-- Get-MCPSession writes the consoles in this order (GetMCPSessionCmdlet.Order). -->
+      <GroupBy>
+        <!-- The leading space: PowerShell writes the label and this value with no space between. -->
+        <ScriptBlock>' ' + $(if (-not $_.Owned) { '(unowned)' } elseif ($_.Client) { $_.Client } else { '(unknown)' })</ScriptBlock>
+        <Label>Client</Label>
+      </GroupBy>
       <TableControl>
         <AutoSize />
         <TableHeaders>
-          <TableColumnHeader><Label>Client</Label></TableColumnHeader>
           <TableColumnHeader><Label>Session</Label></TableColumnHeader>
           <TableColumnHeader><Label>Console</Label></TableColumnHeader>
           <TableColumnHeader><Label>Status</Label></TableColumnHeader>
@@ -19,9 +24,6 @@
         <TableRowEntries>
           <TableRowEntry>
             <TableColumnItems>
-              <TableColumnItem>
-                <ScriptBlock>if ($_.Owned) { $_.Client } else { '(unowned)' }</ScriptBlock>
-              </TableColumnItem>
               <TableColumnItem>
                 <ScriptBlock>
                   if ($_.Owned) {
