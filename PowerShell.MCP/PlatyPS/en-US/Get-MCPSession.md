@@ -66,23 +66,24 @@ Get-MCPSession
 
    Client: Claude Code
 
-Session Console         Status        Command                                      Cwd
-------- -------         ------        -------                                      ---
-Billing #40164 Etna     AwaitingInput Read-Host 'Deploy to production? (y/n)' (19s) C:\MyProj\Billing
-Docs    * #48688 K2     Busy          Get-MCPSession (0s)                          C:\Users\me
-51320   #51112 Vesuvius Busy          Invoke-Pester (3m 05s)                       C:\MyProj\App
+Session Agent   Console         Status        Command                                      Cwd
+------- -----   -------         ------        -------                                      ---
+Billing default #40164 Etna     AwaitingInput Read-Host 'Deploy to production? (y/n)' (19s) C:\MyProj\Billing
+Docs    default * #48688 K2     Busy          Get-MCPSession (0s)                          C:\Users\me
+Docs    sa-1    #50320 Fuji     Busy          dotnet build (12s)                           C:\MyProj\Docs
+51320   default #51112 Vesuvius Busy          Invoke-Pester (3m 05s)                       C:\MyProj\App
 
    Client: (unowned)
 
-Session Console         Status        Command                                      Cwd
-------- -------         ------        -------                                      ---
-        #44212          Standby                                                    C:\Users\me
+Session Agent   Console         Status        Command                                      Cwd
+------- -----   -------         ------        -------                                      ---
+                #44212          Standby                                                    C:\Users\me
 
 Consoles are grouped by client and, within a client, listed by session (named ones by name,
-then the others by ProxyPid) and by console; unowned consoles come last. The asterisk marks the
-console the command runs in. The third console belongs to a conversation with no name, shown by
-its ProxyPid. A sub-agent's console follows its session's main agent and adds its AgentId, as in
-"Docs sa-1".
+then the others by ProxyPid), by agent (the main agent, "default", before its sub-agents,
+"sa-..."), and by console; unowned consoles come last. The asterisk marks the console the
+command runs in. The last Claude Code console belongs to a conversation with no name, shown by
+its ProxyPid.
 
 ### EXAMPLE 2
 

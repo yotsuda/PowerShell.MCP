@@ -16,6 +16,7 @@
         <AutoSize />
         <TableHeaders>
           <TableColumnHeader><Label>Session</Label></TableColumnHeader>
+          <TableColumnHeader><Label>Agent</Label></TableColumnHeader>
           <TableColumnHeader><Label>Console</Label></TableColumnHeader>
           <TableColumnHeader><Label>Status</Label></TableColumnHeader>
           <TableColumnHeader><Label>Command</Label></TableColumnHeader>
@@ -25,13 +26,12 @@
           <TableRowEntry>
             <TableColumnItems>
               <TableColumnItem>
-                <ScriptBlock>
-                  if ($_.Owned) {
-                    $who = if ($_.SessionName) { $_.SessionName } else { "$($_.ProxyPid)" }
-                    if ($_.AgentId -ne 'default') { $who += " $($_.AgentId)" }
-                    $who
-                  }
-                </ScriptBlock>
+                <ScriptBlock>if ($_.Owned) { if ($_.SessionName) { $_.SessionName } else { "$($_.ProxyPid)" } }</ScriptBlock>
+              </TableColumnItem>
+              <TableColumnItem>
+                <!-- Shown for the main agent too ("default"): it is why a session's
+                     sub-agent consoles come after its main one. -->
+                <PropertyName>AgentId</PropertyName>
               </TableColumnItem>
               <TableColumnItem>
                 <ScriptBlock>$(if ($_.IsCurrent) { '* ' } else { '' }) + "#$($_.Pid)" + $(if ($_.Name) { " $($_.Name)" } else { '' })</ScriptBlock>
