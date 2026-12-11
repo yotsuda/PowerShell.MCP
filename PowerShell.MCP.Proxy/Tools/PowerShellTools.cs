@@ -179,6 +179,8 @@ public class PowerShellTools
         {
             // Validate provided agent_id
             var resolved = agentId!;
+            if (resolved == "default" && ConsoleSessionManager.RequireAgentId)
+                return (resolved, false, AgentIdRequiredError);
             if (!ConsoleSessionManager.Instance.IsValidAgentId(resolved))
                 return (resolved, false, $"❌ Invalid agent_id '{resolved}'. Sub-agents must first call start_console with is_subagent=true to obtain a valid agent_id. Do not pass arbitrary strings as agent_id.");
             return (resolved, false, null);
@@ -191,8 +193,12 @@ public class PowerShellTools
             return (newId, true, null);
         }
 
+        if (ConsoleSessionManager.RequireAgentId)
+            return ("default", false, AgentIdRequiredError);
         return ("default", false, null);
     }
+
+    private const string AgentIdRequiredError = "❌ No agent_id: this server runs with --require-agent-id, so the shared default console pool is disabled. Call start_console with is_subagent=true once, then pass the returned agent_id on every call (wait_for_completion and close_console included).";
 
     /// <summary>
     /// Prepends the 🔑 agent_id notice to a tool response when a new sub-agent
@@ -1321,6 +1327,9 @@ Rare: git, node, npm, python, dotnet, curl, ssh are unaffected; programs that pr
             return "❌ Sub-agents must obtain an agent_id by calling start_console, get_current_location, or execute_command with is_subagent=true before calling wait_for_completion.";
 
         var agentId = string.IsNullOrEmpty(agent_id) ? "default" : agent_id;
+
+        if (agentId == "default" && ConsoleSessionManager.RequireAgentId)
+            return AgentIdRequiredError;
 
         // Validate agent_id
         if (!ConsoleSessionManager.Instance.IsValidAgentId(agentId))

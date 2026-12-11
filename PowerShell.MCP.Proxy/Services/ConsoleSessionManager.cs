@@ -898,6 +898,16 @@ public class ConsoleSessionManager
     }
 
     /// <summary>
+    /// Set by --require-agent-id: a call without an allocated agent_id is
+    /// refused instead of running in the shared "default" pool. Meant for
+    /// clients that serve several conversations from one proxy process
+    /// (Claude Desktop): their requests carry no conversation identifier, so
+    /// an omitted agent_id would otherwise silently land in the console pool
+    /// every other conversation uses.
+    /// </summary>
+    public static bool RequireAgentId { get; set; }
+
+    /// <summary>
     /// Validates whether the given agent_id is legitimate.
     /// Returns true for "default" or any ID allocated via AllocateSubAgentId().
     /// </summary>

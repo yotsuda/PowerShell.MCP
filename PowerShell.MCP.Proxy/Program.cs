@@ -64,6 +64,10 @@ Then use the *_remote_* tools; wait_for_completion serves remote consoles too. U
             // (The headless/CI launcher always uses -NoProfile, independent of this flag.)
             PwshLauncherShared.SuppressProfileOnInteractive =
                 Array.Exists(args, a => string.Equals(a, "--no-profile", StringComparison.OrdinalIgnoreCase));
+            // Opt-in: `--require-agent-id` refuses the shared "default" agent
+            // (see ConsoleSessionManager.RequireAgentId).
+            ConsoleSessionManager.RequireAgentId =
+                Array.Exists(args, a => string.Equals(a, "--require-agent-id", StringComparison.OrdinalIgnoreCase));
             // `--console-launch auto|handoff|minimized`: how Windows consoles open (#59).
             PwshLauncherShared.ConsoleLaunchMode = PwshLauncherShared.ParseConsoleLaunch(args, out var consoleLaunchError);
             if (consoleLaunchError != null)
