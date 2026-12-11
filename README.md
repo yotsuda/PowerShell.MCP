@@ -114,28 +114,28 @@ When an audit shows the skill was wrong or incomplete, the AI offers to draft an
 Install-PSResource PowerShell.MCP
 chmod +x "$(Get-MCPProxyPath)"     # Linux / macOS only
 
-Register-PwshToClaudeCode          # Claude Code
-Register-PwshToClaudeDesktop       # Claude Desktop
-Register-PwshToOpenCode            # OpenCode
+Add-PwshMcp ClaudeCode             # Claude Code
+Add-PwshMcp ClaudeDesktop          # Claude Desktop
+Add-PwshMcp OpenCode               # OpenCode
 ```
 
-`Register-PwshToClaudeCode` asks whether to disable Claude Code's built-in Bash and PowerShell tools so every command runs in the visible console (recommended; `-DisableBuiltInShellTools` / `-KeepBuiltInShellTools` skip the question). `Register-PwshToOpenCode` asks the same about OpenCode's built-in bash tool. For other clients, put the output of `Get-MCPProxyPath -Escape` in the client's configuration.
+`Add-PwshMcp ClaudeCode` asks whether to disable Claude Code's built-in Bash and PowerShell tools so every command runs in the visible console (recommended; `-DisableBuiltInShellTools` / `-KeepBuiltInShellTools` skip the question). `Add-PwshMcp OpenCode` asks the same about OpenCode's built-in bash tool. Several clients can be named at once: `Add-PwshMcp ClaudeCode, ClaudeDesktop`. For other clients, put the output of `Get-MCPProxyPath -Escape` in the client's configuration.
 
 **3. Restart your MCP client.**
 
 ### Updating
 
-Each version installs into its own folder, so re-register after updating, or commands fail with *"PowerShell.MCP.Proxy version is outdated"*.
+Each version installs into its own folder, so run `Add-PwshMcp` again after updating, or commands fail with *"PowerShell.MCP.Proxy version is outdated"*.
 
 1. In a **new** PowerShell 7 window (not a PowerShell.MCP console): `Update-PSResource PowerShell.MCP`
-2. In **another new** window (so it loads the new version): run `chmod +x` (Linux/macOS) and `Register-PwshToClaudeCode` / `Register-PwshToClaudeDesktop` / `Register-PwshToOpenCode` again. Existing arguments and environment variables are kept. Other clients: update the path from `Get-MCPProxyPath -Escape`.
+2. In **another new** window (so it loads the new version): run `chmod +x` (Linux/macOS) and `Add-PwshMcp` again for your clients. Existing arguments and environment variables are kept. Other clients: update the path from `Get-MCPProxyPath -Escape`.
 3. Close the old console windows (`#12345 Taxi`) and restart your MCP client.
 
 Old versions can be removed with `Uninstall-PSResource PowerShell.MCP -Version <old version>`.
 
 ## Configuration
 
-`Register-PwshToClaudeCode`, `Register-PwshToClaudeDesktop` and `Register-PwshToOpenCode` take these options and keep them on later re-registrations. By hand, add the flag to the `pwsh` entry's `args`; in OpenCode's config, add it after the proxy in `command`.
+`Add-PwshMcp` takes these options and keeps them when it is run again. By hand, add the flag to the `pwsh` entry's `args`; in OpenCode's config, add it after the proxy in `command`.
 
 | Option | Flag | Effect |
 |--------|------|--------|
@@ -172,7 +172,7 @@ Set these as user or system environment variables, not in the MCP client's `env`
 
 ### Timeout ceiling
 
-A blocking call waits at most **30 minutes in Claude Code 2.1.337 and later** (which moves a call still running at 120 s to a background task and delivers its result when it ends), **170 s in older Claude Code** and **50 s elsewhere**; past that the command keeps running and its result arrives with the next tool call. If your client waits longer, set `POWERSHELL_MCP_TIMEOUT_CEILING` (seconds, max 1800) in the client's `env` block (Claude Code CLI: `claude mcp add -e POWERSHELL_MCP_TIMEOUT_CEILING=120 …`). OpenCode gives up on a tool call after 60 s unless the entry has a `timeout`, so `Register-PwshToOpenCode` sets `"timeout": 180000` and `POWERSHELL_MCP_TIMEOUT_CEILING=170` together on an entry that has no `timeout` yet.
+A blocking call waits at most **30 minutes in Claude Code 2.1.337 and later** (which moves a call still running at 120 s to a background task and delivers its result when it ends), **170 s in older Claude Code** and **50 s elsewhere**; past that the command keeps running and its result arrives with the next tool call. If your client waits longer, set `POWERSHELL_MCP_TIMEOUT_CEILING` (seconds, max 1800) in the client's `env` block (Claude Code CLI: `claude mcp add -e POWERSHELL_MCP_TIMEOUT_CEILING=120 …`). OpenCode gives up on a tool call after 60 s unless the entry has a `timeout`, so `Add-PwshMcp OpenCode` sets `"timeout": 180000` and `POWERSHELL_MCP_TIMEOUT_CEILING=170` together on an entry that has no `timeout` yet.
 
 ## Admin work on this machine
 

@@ -1161,8 +1161,9 @@ ACTION REQUIRED: Update your MCP client configuration
 - For JSON config, use escaped path: {escapedPath}
 
 QUICKFIX: Run one of these in PowerShell 7 to update automatically:
-- Claude Code:    Register-PwshToClaudeCode
-- Claude Desktop: Register-PwshToClaudeDesktop
+- Claude Code:    Add-PwshMcp ClaudeCode
+- Claude Desktop: Add-PwshMcp ClaudeDesktop
+- OpenCode:       Add-PwshMcp OpenCode
 
 Or manually: Run 'Get-MCPProxyPath -Escape' to get the path for JSON configuration.
 
@@ -1181,8 +1182,9 @@ ACTION REQUIRED: Update your MCP client configuration
 - Executable path: {proxyExePath}
 
 QUICKFIX: Run one of these in PowerShell 7 to update automatically:
-- Claude Code:    Register-PwshToClaudeCode
-- Claude Desktop: Register-PwshToClaudeDesktop
+- Claude Code:    Add-PwshMcp ClaudeCode
+- Claude Desktop: Add-PwshMcp ClaudeDesktop
+- OpenCode:       Add-PwshMcp OpenCode
 
 Or manually: Run 'Get-MCPProxyPath' to get the path for MCP client configuration.
 

@@ -60,8 +60,8 @@ if (-not $IsWindows) {
     }
 }
 
-# Applies the proxy-flag parameters of the Register-PwshTo* cmdlets to the
-# arguments an entry already has. A parameter that was not given leaves its
+# Applies the proxy-flag parameters of Add-PwshMcp to the arguments an entry
+# already has. A parameter that was not given leaves its
 # flag as it is, so a re-registration after an update keeps what the user set
 # earlier. -ConsoleLaunch Auto removes the option (auto is the default), and
 # -NoProfile:$false removes --no-profile. Other arguments are kept in order.
@@ -106,7 +106,7 @@ function Set-ProxyArgument {
 }
 
 # Where Claude Desktop reads claude_desktop_config.json. Module-private; the
-# tests dot-source it alongside Register-PwshToClaudeDesktop.
+# tests dot-source it alongside Add-ClaudeDesktopEntry.
 function Get-ClaudeDesktopConfigPath {
     $fileName = 'claude_desktop_config.json'
     if ($IsMacOS) { return Join-Path $HOME 'Library/Application Support/Claude' $fileName }
@@ -146,63 +146,10 @@ function Get-ClaudeDesktopConfigPath {
     return $appDataFile
 }
 
-<#
-.SYNOPSIS
-    Registers PowerShell.MCP as an MCP server in Claude Desktop.
-
-.DESCRIPTION
-    Adds or updates the "pwsh" entry in Claude Desktop's
-    claude_desktop_config.json. Existing settings in the file are preserved,
-    including the entry's own "args" and "env": only its command is repointed
-    at this module's proxy, so proxy flags and environment settings survive a
-    re-registration.
-    If a legacy "PowerShell" entry pointing to PowerShell.MCP.Proxy exists,
-    it is removed and replaced with the new "pwsh" entry.
-
-    This registers the server for the Claude Desktop app's chat sessions. A
-    Code session in the app reads the same settings as the Claude Code CLI;
-    register it there with Register-PwshToClaudeCode.
-
-    The file is found where the installed Claude Desktop reads it. On Windows
-    that is %LOCALAPPDATA%\Claude-Data\claude_<id>\ for the Microsoft Store
-    version from 3.1623 on, the package's LocalCache\Roaming\Claude\ for older
-    Store versions (unless the file is in %APPDATA%\Claude\ and not there,
-    which is then the one the app reads), and %APPDATA%\Claude\ otherwise.
-
-    A file that is not valid JSON is left unchanged, with an error. The new
-    content is written to a temporary file first and then moved over the old
-    one, so an interrupted write cannot leave it half-written.
-
-.PARAMETER ConfigPath
-    The claude_desktop_config.json to edit, for when Claude Desktop reads it
-    from somewhere this cmdlet does not look. Not given, the cmdlet finds it
-    as described above.
-
-.PARAMETER ConsoleLaunch
-    Sets the proxy's --console-launch option: how consoles open on Windows.
-    Minimized opens a minimized classic console window that never takes the
-    keyboard focus; Handoff is the launch before 1.17.0; Auto, the default,
-    removes the option. Not given, the entry keeps what it has. No effect on
-    macOS and Linux.
-
-.PARAMETER NoProfile
-    Adds the proxy's --no-profile option, so consoles start without your
-    $PROFILE. -NoProfile:$false removes it. Not given, the entry keeps what it
-    has.
-
-.EXAMPLE
-    Register-PwshToClaudeDesktop
-    Registers PowerShell.MCP in Claude Desktop configuration.
-
-.EXAMPLE
-    Register-PwshToClaudeDesktop -ConsoleLaunch Minimized
-    Registers it with consoles opening minimized, without taking the focus.
-    Later re-registrations keep the option.
-
-.OUTPUTS
-    None. Writes status messages to the host.
-#>
-function Register-PwshToClaudeDesktop {
+# Add-PwshMcp ClaudeDesktop: adds or updates the "pwsh" entry in Claude
+# Desktop's claude_desktop_config.json. What it does is told in Add-PwshMcp's
+# help. Module-private; the tests dot-source it.
+function Add-ClaudeDesktopEntry {
     [CmdletBinding()]
     param(
         [ValidateSet('Auto', 'Handoff', 'Minimized')]
@@ -312,7 +259,7 @@ function Register-PwshToClaudeDesktop {
     Write-Host "Restart Claude Desktop to apply changes." -ForegroundColor Yellow
 }
 
-# Asks Register-PwshToClaudeCode's question about the built-in shell tools.
+# Asks Add-PwshMcp ClaudeCode's question about the built-in shell tools.
 # Returns 'Disable' or 'Keep', or 'CannotAsk' when no one can answer. A
 # module-private function rather than inline so tests can stand in for the
 # prompt.
@@ -356,94 +303,11 @@ you remove them again.
     if ($answer -eq 0) { 'Disable' } else { 'Keep' }
 }
 
-<#
-.SYNOPSIS
-    Registers PowerShell.MCP as an MCP server in Claude Code.
-
-.DESCRIPTION
-    Registers this module's proxy executable as the 'pwsh' MCP server at user
-    scope, via the claude CLI.
-
-    The registration serves both the Claude Code CLI and the local Code
-    sessions of the Claude Desktop app, which read the same settings. (A cloud
-    Code session does not run servers on this machine.) The app's chat
-    sessions read a file of their own; register it there with
-    Register-PwshToClaudeDesktop.
-
-    If a 'pwsh' entry already exists at that scope — typically written by an
-    earlier install and still pointing at that install's proxy — it is replaced,
-    because 'claude mcp add' refuses a name that is already registered. The
-    old entry is read as stored in Claude Code's .claude.json and only its
-    command is repointed, so its arguments (proxy flags such as --no-profile),
-    environment variables (settings such as POWERSHELL_MCP_TIMEOUT_CEILING)
-    and any other field carry over exactly; the new entry is added with
-    'claude mcp add-json'. If it cannot be added, the old one is put back.
-
-    An entry at local or project scope for the current directory takes
-    precedence over the user-scope entry there. It is left alone, and a warning
-    names it.
-
-    A legacy "PowerShell" entry pointing at PowerShell.MCP.Proxy is removed
-    first.
-
-    Claude Code can also run commands in hidden shells of its own: the built-in
-    Bash and PowerShell tools. The user cannot see what runs there, and the AI
-    tends to reach for them out of habit. Once registration succeeds, the
-    cmdlet offers to disable them by adding "Bash" and "PowerShell" to
-    permissions.deny in the user settings (~/.claude/settings.json, or
-    settings.json under CLAUDE_CONFIG_DIR). It asks when it runs in an
-    interactive console, including when an AI runs it through the pwsh MCP
-    server (the question appears in the shared console, for the user to
-    answer). Anywhere it cannot ask, it changes nothing and explains the
-    parameters below instead.
-
-.PARAMETER DisableBuiltInShellTools
-    Disables Claude Code's built-in Bash and PowerShell tools without asking,
-    so that every command runs in the pwsh console where the user can see it.
-    If the pwsh MCP server ever fails to start, Claude Code then has no shell
-    until "Bash" and "PowerShell" are removed from permissions.deny again.
-
-.PARAMETER KeepBuiltInShellTools
-    Leaves the built-in tools as they are, without asking.
-
-.PARAMETER ConsoleLaunch
-    Sets the proxy's --console-launch option: how consoles open on Windows.
-    Minimized opens a minimized classic console window that never takes the
-    keyboard focus; Handoff is the launch before 1.17.0; Auto, the default,
-    removes the option. Not given, the entry keeps what it has. No effect on
-    macOS and Linux.
-
-.PARAMETER NoProfile
-    Adds the proxy's --no-profile option, so consoles start without your
-    $PROFILE. -NoProfile:$false removes it. Not given, the entry keeps what it
-    has.
-
-.EXAMPLE
-    Register-PwshToClaudeCode
-
-    Registers the server, then asks whether to disable the built-in shell tools.
-
-.EXAMPLE
-    Register-PwshToClaudeCode -DisableBuiltInShellTools
-
-    Registers the server and disables the built-in shell tools without asking.
-
-.EXAMPLE
-    Update-Module PowerShell.MCP
-    Register-PwshToClaudeCode
-
-    Points Claude Code at the proxy of the version just installed.
-
-.EXAMPLE
-    Register-PwshToClaudeCode -ConsoleLaunch Minimized
-
-    Registers the server with consoles opening minimized, without taking the
-    keyboard focus. Later re-registrations keep the option.
-
-.OUTPUTS
-    None. Passes through output from the claude CLI.
-#>
-function Register-PwshToClaudeCode {
+# Add-PwshMcp ClaudeCode: adds or updates the user-scope "pwsh" entry of
+# Claude Code through the claude CLI, then offers to disable the built-in
+# shell tools. What it does is told in Add-PwshMcp's help. Module-private; the
+# tests dot-source it.
+function Add-ClaudeCodeEntry {
     [CmdletBinding(DefaultParameterSetName = 'Ask')]
     param(
         [Parameter(ParameterSetName = 'Disable')]
@@ -702,15 +566,15 @@ function Register-PwshToClaudeCode {
                     }
                 }
                 'Keep' {
-                    Write-Host "Left Claude Code's built-in shell tools enabled. To disable them later: Register-PwshToClaudeCode -DisableBuiltInShellTools" -ForegroundColor Gray
+                    Write-Host "Left Claude Code's built-in shell tools enabled. To disable them later: Add-PwshMcp ClaudeCode -DisableBuiltInShellTools" -ForegroundColor Gray
                 }
                 default {
                     # No one to ask (script, CI, redirected input): change
                     # nothing, but make the option discoverable.
                     Write-Host ""
                     Write-Host "Claude Code's built-in Bash and PowerShell tools are still enabled. They run commands in hidden shells the user cannot see." -ForegroundColor Yellow
-                    Write-Host "  Register-PwshToClaudeCode -DisableBuiltInShellTools   Disable them, so every command runs in the pwsh console." -ForegroundColor Gray
-                    Write-Host "  Register-PwshToClaudeCode -KeepBuiltInShellTools      Keep them, without this notice." -ForegroundColor Gray
+                    Write-Host "  Add-PwshMcp ClaudeCode -DisableBuiltInShellTools   Disable them, so every command runs in the pwsh console." -ForegroundColor Gray
+                    Write-Host "  Add-PwshMcp ClaudeCode -KeepBuiltInShellTools      Keep them, without this notice." -ForegroundColor Gray
                     Write-Host ""
                 }
             }
@@ -746,7 +610,7 @@ function Test-JsonComment([string]$Text) {
     return $false
 }
 
-# Asks Register-PwshToOpenCode's question about the built-in bash tool.
+# Asks Add-PwshMcp OpenCode's question about the built-in bash tool.
 # Returns 'Disable' or 'Keep', or 'CannotAsk' when no one can answer. A
 # module-private function rather than inline so tests can stand in for the
 # prompt.
@@ -785,92 +649,10 @@ you remove it again.
     if ($answer -eq 0) { 'Disable' } else { 'Keep' }
 }
 
-<#
-.SYNOPSIS
-    Registers PowerShell.MCP as an MCP server in OpenCode.
-
-.DESCRIPTION
-    Adds or updates the "pwsh" entry under "mcp" in OpenCode's global config,
-    as a local server whose command is this module's proxy. The config is
-    opencode.jsonc or opencode.json in ~/.config/opencode
-    (%USERPROFILE%\.config\opencode on Windows), or under $XDG_CONFIG_HOME
-    when that is set. The file that already has the "pwsh" entry is edited;
-    otherwise opencode.jsonc, then opencode.json, whichever exists; otherwise
-    a new opencode.jsonc.
-
-    Existing settings are preserved. Only the first element of the entry's
-    "command" (the proxy path) is repointed, so the proxy flags after it, the
-    entry's "environment", and any other field survive a re-registration.
-
-    OpenCode 1.19.6 aborts a tool call after 60 seconds unless the entry has
-    a "timeout". When it has none, the cmdlet sets "timeout": 180000 and, in
-    its "environment", POWERSHELL_MCP_TIMEOUT_CEILING=170, so a long command
-    returns in the same call, as in Claude Code. An entry that already has a
-    "timeout" keeps it and gets no ceiling: a ceiling above the client's own
-    limit would lose results.
-
-    OpenCode reads JSONC, but this cmdlet cannot write comments back. A file
-    with comments is left unchanged, with an error that shows what to add by
-    hand. So is a file that is not valid JSON. The new content is written to a
-    temporary file first and then moved over the old one, so an interrupted
-    write cannot leave it half-written.
-
-    OpenCode can also run commands in a hidden shell of its own: the built-in
-    bash tool. Once registration succeeds, the cmdlet offers to disable it by
-    setting "permission": { "bash": "deny" } in the same file. It asks when it
-    runs in an interactive console, including when an AI runs it through the
-    pwsh MCP server (the question appears in the shared console, for the user
-    to answer). Anywhere it cannot ask, it changes nothing and explains the
-    parameters below instead. A "permission.bash" that holds rules of its own
-    is left alone.
-
-    Written in the config format of OpenCode 1.19.6, which is also what
-    'opencode mcp add' writes there.
-
-.PARAMETER DisableBuiltInShellTools
-    Disables OpenCode's built-in bash tool without asking, so that every
-    command runs in the pwsh console where the user can see it. If the pwsh
-    MCP server ever fails to start, OpenCode then has no shell until
-    "permission.bash" is removed again.
-
-.PARAMETER KeepBuiltInShellTools
-    Leaves the built-in bash tool as it is, without asking.
-
-.PARAMETER ConsoleLaunch
-    Sets the proxy's --console-launch option: how consoles open on Windows.
-    Minimized opens a minimized classic console window that never takes the
-    keyboard focus; Handoff is the launch before 1.17.0; Auto, the default,
-    removes the option. Not given, the entry keeps what it has. No effect on
-    macOS and Linux.
-
-.PARAMETER NoProfile
-    Adds the proxy's --no-profile option, so consoles start without your
-    $PROFILE. -NoProfile:$false removes it. Not given, the entry keeps what it
-    has.
-
-.PARAMETER ConfigPath
-    The OpenCode config file to edit instead, for example a project's
-    opencode.json.
-
-.EXAMPLE
-    Register-PwshToOpenCode
-
-    Registers the server, then asks whether to disable the built-in bash tool.
-
-.EXAMPLE
-    Register-PwshToOpenCode -DisableBuiltInShellTools
-
-    Registers the server and disables the built-in bash tool without asking.
-
-.EXAMPLE
-    Register-PwshToOpenCode -ConfigPath .\opencode.json
-
-    Registers the server for the project in the current directory only.
-
-.OUTPUTS
-    None. Writes status messages to the host.
-#>
-function Register-PwshToOpenCode {
+# Add-PwshMcp OpenCode: adds or updates the "pwsh" entry under "mcp" in
+# OpenCode's config, then offers to disable the built-in bash tool. What it
+# does is told in Add-PwshMcp's help. Module-private; the tests dot-source it.
+function Add-OpenCodeEntry {
     [CmdletBinding(DefaultParameterSetName = 'Ask')]
     param(
         [Parameter(ParameterSetName = 'Disable')]
@@ -1049,13 +831,13 @@ function Register-PwshToOpenCode {
                     }
                 }
                 'Keep' {
-                    Write-Host "Left OpenCode's built-in bash tool enabled. To disable it later: Register-PwshToOpenCode -DisableBuiltInShellTools" -ForegroundColor Gray
+                    Write-Host "Left OpenCode's built-in bash tool enabled. To disable it later: Add-PwshMcp OpenCode -DisableBuiltInShellTools" -ForegroundColor Gray
                 }
                 default {
                     Write-Host ""
                     Write-Host "OpenCode's built-in bash tool is still enabled. It runs commands in a hidden shell the user cannot see." -ForegroundColor Yellow
-                    Write-Host "  Register-PwshToOpenCode -DisableBuiltInShellTools   Disable it, so every command runs in the pwsh console." -ForegroundColor Gray
-                    Write-Host "  Register-PwshToOpenCode -KeepBuiltInShellTools      Keep it, without this notice." -ForegroundColor Gray
+                    Write-Host "  Add-PwshMcp OpenCode -DisableBuiltInShellTools   Disable it, so every command runs in the pwsh console." -ForegroundColor Gray
+                    Write-Host "  Add-PwshMcp OpenCode -KeepBuiltInShellTools      Keep it, without this notice." -ForegroundColor Gray
                     Write-Host ""
                 }
             }
@@ -1063,6 +845,214 @@ function Register-PwshToOpenCode {
     }
 
     Write-Host "Restart OpenCode to pick up the change." -ForegroundColor Yellow
+}
+
+<#
+.SYNOPSIS
+    Adds PowerShell.MCP to an AI client as its "pwsh" MCP server.
+
+.DESCRIPTION
+    Adds the "pwsh" entry to the configuration of each client named by
+    -Client, with this module's proxy as its command, or updates the entry
+    that is already there. Run it again after Update-Module to point the
+    clients at the proxy of the version just installed. An entry that is
+    already there keeps its arguments (proxy flags such as --no-profile), its
+    environment variables (settings such as POWERSHELL_MCP_TIMEOUT_CEILING)
+    and any other field: only its command is repointed. A legacy "PowerShell"
+    entry that points at PowerShell.MCP.Proxy is removed.
+
+    ClaudeCode
+
+    Adds the server at user scope, through the claude CLI. It serves both the
+    Claude Code CLI and the local Code sessions of the Claude Desktop app,
+    which read the same settings. (A cloud Code session does not run servers
+    on this machine.)
+
+    'claude mcp add' refuses a name that is already registered, so an
+    existing user-scope entry is read as stored in Claude Code's .claude.json,
+    removed, and added again with 'claude mcp add-json' with its command
+    repointed. If it cannot be added, the old one is put back. An entry at
+    local or project scope for the current directory takes precedence over the
+    user-scope entry there. It is left alone, and a warning names it.
+
+    Claude Code can also run commands in hidden shells of its own: the
+    built-in Bash and PowerShell tools. The user cannot see what runs there,
+    and the AI tends to reach for them out of habit. Once the server is added,
+    the cmdlet offers to disable them by adding "Bash" and "PowerShell" to
+    permissions.deny in the user settings (~/.claude/settings.json, or
+    settings.json under CLAUDE_CONFIG_DIR).
+
+    ClaudeDesktop
+
+    Adds the server for the Claude Desktop app's chat sessions, in its
+    claude_desktop_config.json. (A Code session in the app reads Claude Code's
+    settings: add it there with -Client ClaudeCode.) The file is found where
+    the installed Claude Desktop reads it. On Windows that is
+    %LOCALAPPDATA%\Claude-Data\claude_<id>\ for the Microsoft Store version
+    from 3.1623 on, the package's LocalCache\Roaming\Claude\ for older Store
+    versions (unless the file is in %APPDATA%\Claude\ and not there, which is
+    then the one the app reads), and %APPDATA%\Claude\ otherwise.
+
+    OpenCode
+
+    Adds the server under "mcp" in OpenCode's global config, as a local
+    server. The config is opencode.jsonc or opencode.json in
+    ~/.config/opencode (%USERPROFILE%\.config\opencode on Windows), or under
+    $XDG_CONFIG_HOME when that is set. The file that already has the "pwsh"
+    entry is edited; otherwise opencode.jsonc, then opencode.json, whichever
+    exists; otherwise a new opencode.jsonc. Written in the config format of
+    OpenCode 1.19.6, which is also what 'opencode mcp add' writes there.
+
+    OpenCode 1.19.6 aborts a tool call after 60 seconds unless the entry has a
+    "timeout". When it has none, the cmdlet sets "timeout": 180000 and, in its
+    "environment", POWERSHELL_MCP_TIMEOUT_CEILING=170, so a long command
+    returns in the same call, as in Claude Code. An entry that already has a
+    "timeout" keeps it and gets no ceiling: a ceiling above the client's own
+    limit would lose results.
+
+    OpenCode reads JSONC, but this cmdlet cannot write comments back. A file
+    with comments is left unchanged, with an error that shows what to add by
+    hand.
+
+    OpenCode can also run commands in a hidden shell of its own: the built-in
+    bash tool. Once the server is added, the cmdlet offers to disable it by
+    setting "permission": { "bash": "deny" } in the same file. A
+    "permission.bash" that holds rules of its own is left alone.
+
+    For every client
+
+    A config file that is not valid JSON is left unchanged, with an error. The
+    new content is written to a temporary file first and then moved over the
+    old one, so an interrupted write cannot leave it half-written.
+
+    The question about the built-in shell tools is asked when the cmdlet runs
+    in an interactive console, including when an AI runs it through the pwsh
+    MCP server (the question appears in the shared console, for the user to
+    answer). Anywhere it cannot ask, it changes nothing and explains
+    -DisableBuiltInShellTools and -KeepBuiltInShellTools instead.
+
+.PARAMETER Client
+    The clients to add the server to: ClaudeCode, ClaudeDesktop, OpenCode, or
+    several of them.
+
+.PARAMETER DisableBuiltInShellTools
+    Disables the client's built-in shell tools without asking, so that every
+    command runs in the pwsh console where the user can see it: Bash and
+    PowerShell in Claude Code, bash in OpenCode. If the pwsh MCP server ever
+    fails to start, the client then has no shell until they are allowed again
+    (removed from permissions.deny in Claude Code, "permission.bash" removed
+    in OpenCode). Claude Desktop's chat sessions have no such tools.
+
+.PARAMETER KeepBuiltInShellTools
+    Leaves the client's built-in shell tools as they are, without asking.
+
+.PARAMETER ConsoleLaunch
+    Sets the proxy's --console-launch option: how consoles open on Windows.
+    Minimized opens a minimized classic console window that never takes the
+    keyboard focus; Handoff is the launch before 1.17.0; Auto, the default,
+    removes the option. Not given, the entry keeps what it has. No effect on
+    macOS and Linux.
+
+.PARAMETER NoProfile
+    Adds the proxy's --no-profile option, so consoles start without your
+    $PROFILE. -NoProfile:$false removes it. Not given, the entry keeps what it
+    has.
+
+.PARAMETER ConfigPath
+    The config file to edit instead of the one the cmdlet finds, for one
+    client: ClaudeDesktop (a claude_desktop_config.json that Claude Desktop
+    reads from somewhere this cmdlet does not look) or OpenCode (for example a
+    project's opencode.json).
+
+.EXAMPLE
+    Add-PwshMcp ClaudeCode
+
+    Adds the server to Claude Code, then asks whether to disable the built-in
+    shell tools.
+
+.EXAMPLE
+    Add-PwshMcp ClaudeCode -DisableBuiltInShellTools
+
+    Adds the server and disables the built-in shell tools without asking.
+
+.EXAMPLE
+    Update-Module PowerShell.MCP
+    Add-PwshMcp ClaudeCode, ClaudeDesktop
+
+    Points Claude Code and Claude Desktop at the proxy of the version just
+    installed.
+
+.EXAMPLE
+    Add-PwshMcp ClaudeDesktop -ConsoleLaunch Minimized
+
+    Adds the server with consoles opening minimized, without taking the
+    keyboard focus. Later runs keep the option.
+
+.EXAMPLE
+    Add-PwshMcp OpenCode -ConfigPath .\opencode.json
+
+    Adds the server for the project in the current directory only.
+
+.OUTPUTS
+    None. Writes status messages to the host, and passes through output from
+    the claude CLI.
+#>
+function Add-PwshMcp {
+    [CmdletBinding(DefaultParameterSetName = 'Ask')]
+    param(
+        [Parameter(Mandatory, Position = 0)]
+        [ValidateSet('ClaudeCode', 'ClaudeDesktop', 'OpenCode')]
+        [string[]]$Client,
+
+        [Parameter(ParameterSetName = 'Disable')]
+        [switch]$DisableBuiltInShellTools,
+
+        [Parameter(ParameterSetName = 'Keep')]
+        [switch]$KeepBuiltInShellTools,
+
+        [ValidateSet('Auto', 'Handoff', 'Minimized')]
+        [string]$ConsoleLaunch,
+
+        [switch]$NoProfile,
+
+        [string]$ConfigPath
+    )
+
+    $clients = @($Client | Select-Object -Unique)
+
+    # Checked before anything is written, so a call that cannot be done as
+    # asked changes no client at all.
+    if ($PSBoundParameters.ContainsKey('ConfigPath') -and ($clients.Count -ne 1 -or $clients[0] -eq 'ClaudeCode')) {
+        Write-Error ("-ConfigPath names the file of one client, ClaudeDesktop or OpenCode. " +
+            "Claude Code's entry is written through the claude CLI, which finds its own file.")
+        return
+    }
+    if (($DisableBuiltInShellTools -or $KeepBuiltInShellTools) -and -not ($clients | Where-Object { $_ -ne 'ClaudeDesktop' })) {
+        $given = if ($DisableBuiltInShellTools) { '-DisableBuiltInShellTools' } else { '-KeepBuiltInShellTools' }
+        Write-Error "$given is for ClaudeCode and OpenCode: Claude Desktop's chat sessions have no built-in shell tools."
+        return
+    }
+
+    # Pass on only what was given: a parameter not given leaves the entry's
+    # flag as it is, and -NoProfile:$false is passed on as itself.
+    $proxyFlags = @{}
+    foreach ($name in 'ConsoleLaunch', 'NoProfile') {
+        if ($PSBoundParameters.ContainsKey($name)) { $proxyFlags[$name] = $PSBoundParameters[$name] }
+    }
+    $shellChoice = @{}
+    if ($DisableBuiltInShellTools) { $shellChoice['DisableBuiltInShellTools'] = $true }
+    if ($KeepBuiltInShellTools) { $shellChoice['KeepBuiltInShellTools'] = $true }
+    $file = @{}
+    if ($PSBoundParameters.ContainsKey('ConfigPath')) { $file['ConfigPath'] = $ConfigPath }
+
+    foreach ($name in $clients) {
+        if ($clients.Count -gt 1) { Write-Host "`n[$name]" -ForegroundColor Cyan }
+        switch ($name) {
+            'ClaudeCode' { Add-ClaudeCodeEntry @proxyFlags @shellChoice }
+            'ClaudeDesktop' { Add-ClaudeDesktopEntry @proxyFlags @file }
+            'OpenCode' { Add-OpenCodeEntry @proxyFlags @shellChoice @file }
+        }
+    }
 }
 
 

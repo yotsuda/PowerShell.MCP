@@ -1,4 +1,4 @@
-# Register-PwshToClaudeDesktop edits claude_desktop_config.json in place. It
+# Add-ClaudeDesktopEntry edits claude_desktop_config.json in place. It
 # could always repoint the command, but it used to assign a fresh
 # @{ command = ... } over the whole entry, which dropped the "args" and "env"
 # the user had configured on it (proxy flags, POWERSHELL_MCP_TIMEOUT_CEILING).
@@ -6,7 +6,7 @@
 # %APPDATA% and %LOCALAPPDATA% are redirected to a temp directory for the
 # duration, so these never read or write the real Claude Desktop config.
 
-Describe "Register-PwshToClaudeDesktop" {
+Describe "Add-ClaudeDesktopEntry" {
     BeforeAll {
         $repoRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
         $psm1 = Join-Path $repoRoot 'Staging' 'PowerShell.MCP.psm1'
@@ -19,10 +19,10 @@ Describe "Register-PwshToClaudeDesktop" {
         $functionAst = $moduleAst.FindAll({
             param($node)
             $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
-            $node.Name -eq 'Register-PwshToClaudeDesktop'
+            $node.Name -eq 'Add-ClaudeDesktopEntry'
         }, $true) | Select-Object -First 1
 
-        if (-not $functionAst) { throw 'Register-PwshToClaudeDesktop was not found in the module.' }
+        if (-not $functionAst) { throw 'Add-ClaudeDesktopEntry was not found in the module.' }
 
         # The module-private helper that applies -ConsoleLaunch / -NoProfile.
         $helperAst = $moduleAst.FindAll({
@@ -91,7 +91,7 @@ Describe "Register-PwshToClaudeDesktop" {
 
     Context "when there is no config file yet" {
         It "creates one with the entry" {
-            Register-PwshToClaudeDesktop 6>$null
+            Add-ClaudeDesktopEntry 6>$null
 
             (Get-Config).mcpServers.pwsh.command | Should -BeExactly 'C:\NEW\PowerShell.MCP.Proxy.exe'
         }
@@ -107,7 +107,7 @@ Describe "Register-PwshToClaudeDesktop" {
         }
 
         It "repoints it at the current proxy" {
-            Register-PwshToClaudeDesktop 6>$null
+            Add-ClaudeDesktopEntry 6>$null
 
             (Get-Config).mcpServers.pwsh.command | Should -BeExactly 'C:\NEW\PowerShell.MCP.Proxy.exe'
         }
@@ -127,13 +127,13 @@ Describe "Register-PwshToClaudeDesktop" {
         }
 
         It "keeps the proxy flags" {
-            Register-PwshToClaudeDesktop 6>$null
+            Add-ClaudeDesktopEntry 6>$null
 
             (Get-Config).mcpServers.pwsh.args | Should -Be @('--no-profile')
         }
 
         It "keeps the environment variables" {
-            Register-PwshToClaudeDesktop 6>$null
+            Add-ClaudeDesktopEntry 6>$null
 
             (Get-Config).mcpServers.pwsh.env.POWERSHELL_MCP_TIMEOUT_CEILING | Should -BeExactly '120'
         }
@@ -141,7 +141,7 @@ Describe "Register-PwshToClaudeDesktop" {
 
     Context "proxy flags given as parameters" {
         It "adds --console-launch to a new entry" {
-            Register-PwshToClaudeDesktop -ConsoleLaunch Minimized 6>$null
+            Add-ClaudeDesktopEntry -ConsoleLaunch Minimized 6>$null
 
             (Get-Config).mcpServers.pwsh.args | Should -Be @('--console-launch', 'minimized')
         }
@@ -153,7 +153,7 @@ Describe "Register-PwshToClaudeDesktop" {
                 }
             }
 
-            Register-PwshToClaudeDesktop -ConsoleLaunch Minimized 6>$null
+            Add-ClaudeDesktopEntry -ConsoleLaunch Minimized 6>$null
 
             $entry = (Get-Config).mcpServers.pwsh
             $entry.args | Should -Be @('--no-profile', '--console-launch', 'minimized')
@@ -165,13 +165,13 @@ Describe "Register-PwshToClaudeDesktop" {
                 mcpServers = @{ pwsh = @{ command = 'C:\OLD\PowerShell.MCP.Proxy.exe'; args = @('--console-launch=handoff') } }
             }
 
-            Register-PwshToClaudeDesktop -ConsoleLaunch Auto 6>$null
+            Add-ClaudeDesktopEntry -ConsoleLaunch Auto 6>$null
 
             (Get-Config).mcpServers.pwsh.ContainsKey('args') | Should -BeFalse
         }
 
         It "-NoProfile adds --no-profile" {
-            Register-PwshToClaudeDesktop -NoProfile 6>$null
+            Add-ClaudeDesktopEntry -NoProfile 6>$null
 
             (Get-Config).mcpServers.pwsh.args | Should -Be @('--no-profile')
         }
@@ -181,7 +181,7 @@ Describe "Register-PwshToClaudeDesktop" {
                 mcpServers = @{ pwsh = @{ command = 'C:\OLD\PowerShell.MCP.Proxy.exe'; args = @('--console-launch', 'handoff', '--console-launch=auto') } }
             }
 
-            Register-PwshToClaudeDesktop -ConsoleLaunch Minimized 6>$null
+            Add-ClaudeDesktopEntry -ConsoleLaunch Minimized 6>$null
 
             (Get-Config).mcpServers.pwsh.args | Should -Be @('--console-launch', 'minimized')
         }
@@ -190,25 +190,25 @@ Describe "Register-PwshToClaudeDesktop" {
             Set-Config @{
                 mcpServers = @{ pwsh = @{ command = 'C:\OLD\PowerShell.MCP.Proxy.exe'; args = @('--no-profile', '--console-launch', 'minimized') } }
             }
-            Register-PwshToClaudeDesktop -NoProfile 6>$null
+            Add-ClaudeDesktopEntry -NoProfile 6>$null
             (Get-Config).mcpServers.pwsh.args | Should -Be @('--no-profile', '--console-launch', 'minimized')
 
-            Register-PwshToClaudeDesktop -NoProfile:$false 6>$null
+            Add-ClaudeDesktopEntry -NoProfile:$false 6>$null
             (Get-Config).mcpServers.pwsh.args | Should -Be @('--console-launch', 'minimized')
         }
 
         It "rejects an unknown value and leaves the file alone" {
             Set-Config @{ mcpServers = @{ pwsh = @{ command = 'C:\OLD\PowerShell.MCP.Proxy.exe' } } }
 
-            { Register-PwshToClaudeDesktop -ConsoleLaunch Hidden 6>$null } | Should -Throw
+            { Add-ClaudeDesktopEntry -ConsoleLaunch Hidden 6>$null } | Should -Throw
 
             (Get-Config).mcpServers.pwsh.command | Should -BeExactly 'C:\OLD\PowerShell.MCP.Proxy.exe'
         }
 
         It "a later plain re-registration keeps the option" {
-            Register-PwshToClaudeDesktop -ConsoleLaunch Minimized 6>$null
+            Add-ClaudeDesktopEntry -ConsoleLaunch Minimized 6>$null
 
-            Register-PwshToClaudeDesktop 6>$null
+            Add-ClaudeDesktopEntry 6>$null
 
             (Get-Config).mcpServers.pwsh.args | Should -Be @('--console-launch', 'minimized')
         }
@@ -225,7 +225,7 @@ Describe "Register-PwshToClaudeDesktop" {
         }
 
         It "leaves other servers alone" {
-            Register-PwshToClaudeDesktop 6>$null
+            Add-ClaudeDesktopEntry 6>$null
 
             $config = Get-Config
             $config.mcpServers.filesystem.command | Should -BeExactly 'npx'
@@ -233,7 +233,7 @@ Describe "Register-PwshToClaudeDesktop" {
         }
 
         It "leaves unrelated top-level settings alone" {
-            Register-PwshToClaudeDesktop 6>$null
+            Add-ClaudeDesktopEntry 6>$null
 
             (Get-Config).globalShortcut | Should -BeExactly 'Alt+Space'
         }
@@ -245,7 +245,7 @@ Describe "Register-PwshToClaudeDesktop" {
                 mcpServers = @{ PowerShell = @{ command = 'C:\OLD\PowerShell.MCP.Proxy.exe' } }
             }
 
-            Register-PwshToClaudeDesktop 6>$null
+            Add-ClaudeDesktopEntry 6>$null
 
             $config = Get-Config
             $config.mcpServers.ContainsKey('PowerShell') | Should -BeFalse
@@ -257,7 +257,7 @@ Describe "Register-PwshToClaudeDesktop" {
                 mcpServers = @{ PowerShell = @{ command = 'C:\Other\some-other-server.exe' } }
             }
 
-            Register-PwshToClaudeDesktop 6>$null
+            Add-ClaudeDesktopEntry 6>$null
 
             (Get-Config).mcpServers.PowerShell.command | Should -BeExactly 'C:\Other\some-other-server.exe'
         }
@@ -271,7 +271,7 @@ Describe "Register-PwshToClaudeDesktop" {
         It "leaves invalid JSON unchanged and reports an error" {
             Set-Content -LiteralPath $global:DesktopConfigPath -Value '{ "mcpServers": ' -NoNewline
 
-            Register-PwshToClaudeDesktop -ErrorVariable failures -ErrorAction SilentlyContinue 6>$null
+            Add-ClaudeDesktopEntry -ErrorVariable failures -ErrorAction SilentlyContinue 6>$null
 
             Get-Content -LiteralPath $global:DesktopConfigPath -Raw | Should -BeExactly '{ "mcpServers": '
             ($failures | Out-String) | Should -Match 'left unchanged'
@@ -280,7 +280,7 @@ Describe "Register-PwshToClaudeDesktop" {
         It "leaves a file whose mcpServers is not an object unchanged" {
             Set-Content -LiteralPath $global:DesktopConfigPath -Value '{ "mcpServers": [] }' -NoNewline
 
-            Register-PwshToClaudeDesktop -ErrorAction SilentlyContinue 6>$null
+            Add-ClaudeDesktopEntry -ErrorAction SilentlyContinue 6>$null
 
             Get-Content -LiteralPath $global:DesktopConfigPath -Raw | Should -BeExactly '{ "mcpServers": [] }'
         }
@@ -288,7 +288,7 @@ Describe "Register-PwshToClaudeDesktop" {
         It "treats an empty file as an empty config" {
             Set-Content -LiteralPath $global:DesktopConfigPath -Value '' -NoNewline
 
-            Register-PwshToClaudeDesktop 6>$null
+            Add-ClaudeDesktopEntry 6>$null
 
             (Get-Config).mcpServers.pwsh.command | Should -BeExactly 'C:\NEW\PowerShell.MCP.Proxy.exe'
         }
@@ -299,19 +299,19 @@ Describe "Register-PwshToClaudeDesktop" {
             New-Item -ItemType Directory -Path (Split-Path $global:DesktopConfigPath -Parent) -Force | Out-Null
             Set-Content -LiteralPath $global:DesktopConfigPath -NoNewline -Value '{ "preferences": { "a": { "b": { "c": { "d": { "e": { "f": { "g": { "h": { "i": { "j": { "k": "deep" } } } } } } } } } } } }'
 
-            Register-PwshToClaudeDesktop 6>$null
+            Add-ClaudeDesktopEntry 6>$null
 
             (Get-Config).preferences.a.b.c.d.e.f.g.h.i.j.k | Should -BeExactly 'deep'
         }
 
         It "leaves no temporary file behind" {
-            Register-PwshToClaudeDesktop 6>$null
+            Add-ClaudeDesktopEntry 6>$null
 
             @(Get-ChildItem -LiteralPath (Split-Path $global:DesktopConfigPath -Parent) -Filter '*.tmp').Count | Should -Be 0
         }
 
         It "writes UTF-8 without a BOM" {
-            Register-PwshToClaudeDesktop 6>$null
+            Add-ClaudeDesktopEntry 6>$null
 
             [System.IO.File]::ReadAllBytes($global:DesktopConfigPath)[0] | Should -Be ([byte][char]'{')
         }
@@ -321,7 +321,7 @@ Describe "Register-PwshToClaudeDesktop" {
         It "edits the file given instead of the one it would find" {
             $global:DesktopConfigPath = Join-Path $script:sandbox 'Somewhere' 'claude_desktop_config.json'
 
-            Register-PwshToClaudeDesktop -ConfigPath $global:DesktopConfigPath 6>$null
+            Add-ClaudeDesktopEntry -ConfigPath $global:DesktopConfigPath 6>$null
 
             (Get-Config).mcpServers.pwsh.command | Should -BeExactly 'C:\NEW\PowerShell.MCP.Proxy.exe'
             Test-Path (Join-Path $script:sandbox 'Claude' 'claude_desktop_config.json') | Should -BeFalse

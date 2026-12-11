@@ -1,4 +1,4 @@
-# Register-PwshToClaudeCode has to be able to point Claude Code at a NEW proxy.
+# Add-ClaudeCodeEntry has to be able to point Claude Code at a NEW proxy.
 # 'claude mcp add' refuses a name already registered at the same scope, so an
 # entry written by an older install could never be updated: the add failed and
 # Claude Code kept launching the old install's proxy.
@@ -14,7 +14,7 @@
 # claude or Get-MCPProxyPath would outlive the run and shadow the real CLI and
 # the module's own commands in the console that ran the tests.
 
-Describe "Register-PwshToClaudeCode" {
+Describe "Add-ClaudeCodeEntry" {
     BeforeAll {
         $repoRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
         $psm1 = Join-Path $repoRoot 'Staging' 'PowerShell.MCP.psm1'
@@ -27,10 +27,10 @@ Describe "Register-PwshToClaudeCode" {
         $functionAst = $moduleAst.FindAll({
             param($node)
             $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
-            $node.Name -eq 'Register-PwshToClaudeCode'
+            $node.Name -eq 'Add-ClaudeCodeEntry'
         }, $true) | Select-Object -First 1
 
-        if (-not $functionAst) { throw 'Register-PwshToClaudeCode was not found in the module.' }
+        if (-not $functionAst) { throw 'Add-ClaudeCodeEntry was not found in the module.' }
 
         # The module-private helper that applies -ConsoleLaunch / -NoProfile.
         $helperAst = $moduleAst.FindAll({
@@ -215,19 +215,19 @@ Describe "Register-PwshToClaudeCode" {
 
     Context "when nothing is registered yet" {
         It "adds the entry at user scope" {
-            Register-PwshToClaudeCode 6>$null
+            Add-ClaudeCodeEntry 6>$null
 
             (Get-McpEntry User pwsh).Command | Should -BeExactly 'C:\NEW\PowerShell.MCP.Proxy.exe'
         }
 
         It "removes nothing" {
-            Register-PwshToClaudeCode 6>$null
+            Add-ClaudeCodeEntry 6>$null
 
             @($global:ClaudeCalls | Where-Object { $_[1] -eq 'remove' }).Count | Should -Be 0
         }
 
         It "tells the user to restart Claude Code" {
-            $output = Register-PwshToClaudeCode 6>&1 | Out-String
+            $output = Add-ClaudeCodeEntry 6>&1 | Out-String
 
             $output | Should -Match 'Restart Claude Code'
         }
@@ -239,13 +239,13 @@ Describe "Register-PwshToClaudeCode" {
         }
 
         It "repoints it at the current proxy" {
-            Register-PwshToClaudeCode 6>$null
+            Add-ClaudeCodeEntry 6>$null
 
             (Get-McpEntry User pwsh).Command | Should -BeExactly 'C:\NEW\PowerShell.MCP.Proxy.exe'
         }
 
         It "removes the stale entry before adding, so the add is not refused" {
-            Register-PwshToClaudeCode 6>$null
+            Add-ClaudeCodeEntry 6>$null
 
             $order = @($global:ClaudeCalls | Where-Object { $_[2] -eq 'pwsh' -and $_[1] -in 'remove', 'add-json' } | ForEach-Object { $_[1] })
             $order | Should -Contain 'remove'
@@ -260,13 +260,13 @@ Describe "Register-PwshToClaudeCode" {
         }
 
         It "carries the proxy flags over to the new entry" {
-            Register-PwshToClaudeCode 6>$null
+            Add-ClaudeCodeEntry 6>$null
 
             (Get-McpEntry User pwsh).Args | Should -Be @('--no-profile')
         }
 
         It "carries the environment variables over to the new entry" {
-            Register-PwshToClaudeCode 6>$null
+            Add-ClaudeCodeEntry 6>$null
 
             (Get-McpEntry User pwsh).Env['POWERSHELL_MCP_TIMEOUT_CEILING'] | Should -BeExactly '120'
             (Get-McpEntry User pwsh).Env['FOO'] | Should -BeExactly 'bar'
@@ -276,7 +276,7 @@ Describe "Register-PwshToClaudeCode" {
             $global:ShimUserConfigElsewhere = $true
             Set-McpEntry User pwsh 'C:\OLD\PowerShell.MCP.Proxy.exe' -ProxyArgs '--no-profile' -Env @{ POWERSHELL_MCP_TIMEOUT_CEILING = '120' }
 
-            Register-PwshToClaudeCode 6>$null
+            Add-ClaudeCodeEntry 6>$null
 
             $entry = Get-McpEntry User pwsh
             $entry.Command | Should -BeExactly 'C:\NEW\PowerShell.MCP.Proxy.exe'
@@ -291,7 +291,7 @@ Describe "Register-PwshToClaudeCode" {
             # one used to come back as two.
             Set-McpEntry User pwsh 'C:\OLD\PowerShell.MCP.Proxy.exe' -ProxyArgs '--log', 'C:\My Logs\mcp.log'
 
-            Register-PwshToClaudeCode 6>$null
+            Add-ClaudeCodeEntry 6>$null
 
             (Get-McpEntry User pwsh).Args | Should -Be @('--log', 'C:\My Logs\mcp.log')
         }
@@ -299,7 +299,7 @@ Describe "Register-PwshToClaudeCode" {
         It "keeps fields it does not know about" {
             Set-UserServer pwsh ([ordered]@{ type = 'stdio'; command = 'C:\OLD\PowerShell.MCP.Proxy.exe'; args = @(); env = @{}; timeout = 30 })
 
-            Register-PwshToClaudeCode 6>$null
+            Add-ClaudeCodeEntry 6>$null
 
             $entry = Get-UserServer pwsh
             $entry['command'] | Should -BeExactly 'C:\NEW\PowerShell.MCP.Proxy.exe'
@@ -310,7 +310,7 @@ Describe "Register-PwshToClaudeCode" {
             Set-McpEntry User pwsh 'C:\OLD\PowerShell.MCP.Proxy.exe'
             Set-McpEntry User other 'C:\Other\server.exe'
 
-            Register-PwshToClaudeCode 6>$null
+            Add-ClaudeCodeEntry 6>$null
 
             (Read-UserConfig)['numStartups'] | Should -Be 3
             (Get-McpEntry User other).Command | Should -BeExactly 'C:\Other\server.exe'
@@ -319,7 +319,7 @@ Describe "Register-PwshToClaudeCode" {
         It "does not ask 'claude mcp get' for it, which would launch the old proxy to check it" {
             Set-McpEntry User pwsh 'C:\OLD\PowerShell.MCP.Proxy.exe'
 
-            Register-PwshToClaudeCode 6>$null
+            Add-ClaudeCodeEntry 6>$null
 
             $global:ShimGetDirectories | Where-Object { $_ -match 'PowerShell\.MCP\.Register' } | Should -BeNullOrEmpty
         }
@@ -327,7 +327,7 @@ Describe "Register-PwshToClaudeCode" {
 
     Context "proxy flags given as parameters" {
         It "adds --console-launch to a new entry" {
-            Register-PwshToClaudeCode -ConsoleLaunch Minimized -KeepBuiltInShellTools 6>$null
+            Add-ClaudeCodeEntry -ConsoleLaunch Minimized -KeepBuiltInShellTools 6>$null
 
             (Get-McpEntry User pwsh).Args | Should -Be @('--console-launch', 'minimized')
         }
@@ -335,7 +335,7 @@ Describe "Register-PwshToClaudeCode" {
         It "adds it to an existing entry and keeps the other flags and environment" {
             Set-McpEntry User pwsh 'C:\OLD\PowerShell.MCP.Proxy.exe' -ProxyArgs '--no-profile' -Env @{ KEEP = '1' }
 
-            Register-PwshToClaudeCode -ConsoleLaunch Minimized -KeepBuiltInShellTools 6>$null
+            Add-ClaudeCodeEntry -ConsoleLaunch Minimized -KeepBuiltInShellTools 6>$null
 
             $entry = Get-McpEntry User pwsh
             $entry.Command | Should -BeExactly 'C:\NEW\PowerShell.MCP.Proxy.exe'
@@ -346,7 +346,7 @@ Describe "Register-PwshToClaudeCode" {
         It "replaces a value already set, in either form" {
             Set-McpEntry User pwsh 'C:\OLD\PowerShell.MCP.Proxy.exe' -ProxyArgs '--console-launch', 'handoff', '--console-launch=auto'
 
-            Register-PwshToClaudeCode -ConsoleLaunch Minimized -KeepBuiltInShellTools 6>$null
+            Add-ClaudeCodeEntry -ConsoleLaunch Minimized -KeepBuiltInShellTools 6>$null
 
             (Get-McpEntry User pwsh).Args | Should -Be @('--console-launch', 'minimized')
         }
@@ -354,37 +354,37 @@ Describe "Register-PwshToClaudeCode" {
         It "-ConsoleLaunch Auto removes the option" {
             Set-McpEntry User pwsh 'C:\OLD\PowerShell.MCP.Proxy.exe' -ProxyArgs '--console-launch', 'minimized', '--no-profile'
 
-            Register-PwshToClaudeCode -ConsoleLaunch Auto -KeepBuiltInShellTools 6>$null
+            Add-ClaudeCodeEntry -ConsoleLaunch Auto -KeepBuiltInShellTools 6>$null
 
             (Get-McpEntry User pwsh).Args | Should -Be @('--no-profile')
         }
 
         It "-NoProfile adds --no-profile once, and -NoProfile:`$false removes it" {
             Set-McpEntry User pwsh 'C:\OLD\PowerShell.MCP.Proxy.exe' -ProxyArgs '--no-profile'
-            Register-PwshToClaudeCode -NoProfile -KeepBuiltInShellTools 6>$null
+            Add-ClaudeCodeEntry -NoProfile -KeepBuiltInShellTools 6>$null
             (Get-McpEntry User pwsh).Args | Should -Be @('--no-profile')
 
-            Register-PwshToClaudeCode -NoProfile:$false -KeepBuiltInShellTools 6>$null
+            Add-ClaudeCodeEntry -NoProfile:$false -KeepBuiltInShellTools 6>$null
             @((Get-McpEntry User pwsh).Args).Count | Should -Be 0
         }
 
         It "a later plain re-registration keeps the option" {
-            Register-PwshToClaudeCode -ConsoleLaunch Minimized -KeepBuiltInShellTools 6>$null
+            Add-ClaudeCodeEntry -ConsoleLaunch Minimized -KeepBuiltInShellTools 6>$null
 
-            Register-PwshToClaudeCode -KeepBuiltInShellTools 6>$null
+            Add-ClaudeCodeEntry -KeepBuiltInShellTools 6>$null
 
             (Get-McpEntry User pwsh).Args | Should -Be @('--console-launch', 'minimized')
         }
 
         It "rejects an unknown value" {
-            { Register-PwshToClaudeCode -ConsoleLaunch Hidden 6>$null } | Should -Throw
+            { Add-ClaudeCodeEntry -ConsoleLaunch Hidden 6>$null } | Should -Throw
         }
 
         It "restores the previous entry with its own flags when the add fails" {
             Set-McpEntry User pwsh 'C:\OLD\PowerShell.MCP.Proxy.exe' -ProxyArgs '--no-profile'
             $global:ShimFailAddCommand = 'C:\NEW\PowerShell.MCP.Proxy.exe'
 
-            Register-PwshToClaudeCode -ConsoleLaunch Minimized -ErrorAction SilentlyContinue 6>$null
+            Add-ClaudeCodeEntry -ConsoleLaunch Minimized -ErrorAction SilentlyContinue 6>$null
 
             $entry = Get-McpEntry User pwsh
             $entry.Command | Should -BeExactly 'C:\OLD\PowerShell.MCP.Proxy.exe'
@@ -399,7 +399,7 @@ Describe "Register-PwshToClaudeCode" {
         }
 
         It "puts the previous entry back, flags and environment included" {
-            Register-PwshToClaudeCode -ErrorAction SilentlyContinue 6>$null
+            Add-ClaudeCodeEntry -ErrorAction SilentlyContinue 6>$null
 
             $entry = Get-McpEntry User pwsh
             $entry.Command | Should -BeExactly 'C:\OLD\PowerShell.MCP.Proxy.exe'
@@ -408,7 +408,7 @@ Describe "Register-PwshToClaudeCode" {
         }
 
         It "reports the failure as an error that says the entry was restored" {
-            Register-PwshToClaudeCode -ErrorVariable failures -ErrorAction SilentlyContinue 6>$null
+            Add-ClaudeCodeEntry -ErrorVariable failures -ErrorAction SilentlyContinue 6>$null
 
             $failures | Should -Not -BeNullOrEmpty
             ($failures | Out-String) | Should -Match 'restored'
@@ -419,7 +419,7 @@ Describe "Register-PwshToClaudeCode" {
         It "removes one that points at our proxy" {
             Set-McpEntry User PowerShell 'C:\OLD\PowerShell.MCP.Proxy.exe'
 
-            Register-PwshToClaudeCode 6>$null
+            Add-ClaudeCodeEntry 6>$null
 
             Get-McpEntry User PowerShell | Should -BeNullOrEmpty
         }
@@ -427,7 +427,7 @@ Describe "Register-PwshToClaudeCode" {
         It "leaves someone else's PowerShell server alone" {
             Set-McpEntry User PowerShell 'C:\Other\some-other-server.exe'
 
-            Register-PwshToClaudeCode 6>$null
+            Add-ClaudeCodeEntry 6>$null
 
             (Get-McpEntry User PowerShell).Command | Should -BeExactly 'C:\Other\some-other-server.exe'
         }
@@ -436,7 +436,7 @@ Describe "Register-PwshToClaudeCode" {
             Set-McpEntry User PowerShell 'C:\OLD\PowerShell.MCP.Proxy.exe'
             $global:ShimFailRemove = @('PowerShell')
 
-            $output = Register-PwshToClaudeCode -WarningVariable warnings -WarningAction SilentlyContinue 6>&1 | Out-String
+            $output = Add-ClaudeCodeEntry -WarningVariable warnings -WarningAction SilentlyContinue 6>&1 | Out-String
 
             $output | Should -Not -Match 'Removed legacy'
             ($warnings | Out-String) | Should -Match 'Could not remove the legacy'
@@ -448,7 +448,7 @@ Describe "Register-PwshToClaudeCode" {
             Set-McpEntry User pwsh 'C:\OLD\PowerShell.MCP.Proxy.exe' -ProxyArgs '--no-profile' -Env @{ KEEP = '1' }
             Set-McpEntry Local pwsh 'C:\LOCAL\PowerShell.MCP.Proxy.exe'
 
-            Register-PwshToClaudeCode -WarningAction SilentlyContinue 6>$null
+            Add-ClaudeCodeEntry -WarningAction SilentlyContinue 6>$null
 
             $user = Get-McpEntry User pwsh
             $user.Command | Should -BeExactly 'C:\NEW\PowerShell.MCP.Proxy.exe'
@@ -460,7 +460,7 @@ Describe "Register-PwshToClaudeCode" {
             Set-McpEntry User pwsh 'C:\OLD\PowerShell.MCP.Proxy.exe'
             Set-McpEntry Local pwsh 'C:\LOCAL\PowerShell.MCP.Proxy.exe'
 
-            Register-PwshToClaudeCode -WarningVariable warnings -WarningAction SilentlyContinue 6>$null
+            Add-ClaudeCodeEntry -WarningVariable warnings -WarningAction SilentlyContinue 6>$null
 
             (Get-McpEntry Local pwsh).Command | Should -BeExactly 'C:\LOCAL\PowerShell.MCP.Proxy.exe'
             ($warnings | Out-String) | Should -Match 'local scope'
@@ -469,7 +469,7 @@ Describe "Register-PwshToClaudeCode" {
         It "adds the user-scope entry when only the local one exists" {
             Set-McpEntry Local pwsh 'C:\LOCAL\PowerShell.MCP.Proxy.exe'
 
-            Register-PwshToClaudeCode -WarningAction SilentlyContinue 6>$null
+            Add-ClaudeCodeEntry -WarningAction SilentlyContinue 6>$null
 
             (Get-McpEntry User pwsh).Command | Should -BeExactly 'C:\NEW\PowerShell.MCP.Proxy.exe'
         }
@@ -477,13 +477,13 @@ Describe "Register-PwshToClaudeCode" {
 
     Context "built-in shell tools, when no one can be asked" {
         It "changes no settings" {
-            Register-PwshToClaudeCode 6>$null
+            Add-ClaudeCodeEntry 6>$null
 
             Test-Path (Get-SettingsPath) | Should -BeFalse
         }
 
         It "explains the parameters instead" {
-            $output = Register-PwshToClaudeCode 6>&1 | Out-String
+            $output = Add-ClaudeCodeEntry 6>&1 | Out-String
 
             $output | Should -Match '-DisableBuiltInShellTools'
             $output | Should -Match '-KeepBuiltInShellTools'
@@ -494,7 +494,7 @@ Describe "Register-PwshToClaudeCode" {
         It "adds Bash and PowerShell to permissions.deny on yes" {
             $global:ShimShellChoice = 'Disable'
 
-            Register-PwshToClaudeCode 6>$null
+            Add-ClaudeCodeEntry 6>$null
 
             (Get-Settings).permissions.deny | Should -Be @('Bash', 'PowerShell')
         }
@@ -503,7 +503,7 @@ Describe "Register-PwshToClaudeCode" {
             Set-Settings '{ "permissions": { "allow": ["Read"], "deny": ["WebFetch"] }, "model": "opus", "env": { "A": "1" } }'
             $global:ShimShellChoice = 'Disable'
 
-            Register-PwshToClaudeCode 6>$null
+            Add-ClaudeCodeEntry 6>$null
 
             $settings = Get-Settings
             $settings.permissions.deny | Should -Be @('WebFetch', 'Bash', 'PowerShell')
@@ -518,7 +518,7 @@ Describe "Register-PwshToClaudeCode" {
             Set-Settings '{ "model": "opus" }'
             $global:ShimShellChoice = 'Keep'
 
-            $output = Register-PwshToClaudeCode 6>&1 | Out-String
+            $output = Add-ClaudeCodeEntry 6>&1 | Out-String
 
             Get-Content -LiteralPath (Get-SettingsPath) -Raw | Should -BeExactly '{ "model": "opus" }'
             $output | Should -Match '-DisableBuiltInShellTools'
@@ -528,7 +528,7 @@ Describe "Register-PwshToClaudeCode" {
             Set-Settings '{ "permissions": { "deny": ["PowerShell", "Bash"] } }'
             $global:ShimShellChoice = 'Disable'
 
-            $output = Register-PwshToClaudeCode 6>&1 | Out-String
+            $output = Add-ClaudeCodeEntry 6>&1 | Out-String
 
             $global:ShellPromptCount | Should -Be 0
             $output | Should -Match 'already disabled'
@@ -538,7 +538,7 @@ Describe "Register-PwshToClaudeCode" {
             Set-Settings '{ "permissions": { "deny": ["Bash"] } }'
             $global:ShimShellChoice = 'Disable'
 
-            Register-PwshToClaudeCode 6>$null
+            Add-ClaudeCodeEntry 6>$null
 
             (Get-Settings).permissions.deny | Should -Be @('Bash', 'PowerShell')
         }
@@ -546,14 +546,14 @@ Describe "Register-PwshToClaudeCode" {
 
     Context "built-in shell tools, with an explicit parameter" {
         It "-DisableBuiltInShellTools disables them without asking" {
-            Register-PwshToClaudeCode -DisableBuiltInShellTools 6>$null
+            Add-ClaudeCodeEntry -DisableBuiltInShellTools 6>$null
 
             $global:ShellPromptCount | Should -Be 0
             (Get-Settings).permissions.deny | Should -Be @('Bash', 'PowerShell')
         }
 
         It "-KeepBuiltInShellTools neither asks nor changes anything" {
-            $output = Register-PwshToClaudeCode -KeepBuiltInShellTools 6>&1 | Out-String
+            $output = Add-ClaudeCodeEntry -KeepBuiltInShellTools 6>&1 | Out-String
 
             $global:ShellPromptCount | Should -Be 0
             Test-Path (Get-SettingsPath) | Should -BeFalse
@@ -561,7 +561,7 @@ Describe "Register-PwshToClaudeCode" {
         }
 
         It "cannot be given both" {
-            { Register-PwshToClaudeCode -DisableBuiltInShellTools -KeepBuiltInShellTools 6>$null } | Should -Throw
+            { Add-ClaudeCodeEntry -DisableBuiltInShellTools -KeepBuiltInShellTools 6>$null } | Should -Throw
         }
     }
 
@@ -569,7 +569,7 @@ Describe "Register-PwshToClaudeCode" {
         It "leaves an unreadable settings.json alone and warns" {
             Set-Settings '{ "permissions": '
 
-            Register-PwshToClaudeCode -DisableBuiltInShellTools -WarningVariable warnings -WarningAction SilentlyContinue 6>$null
+            Add-ClaudeCodeEntry -DisableBuiltInShellTools -WarningVariable warnings -WarningAction SilentlyContinue 6>$null
 
             Get-Content -LiteralPath (Get-SettingsPath) -Raw | Should -BeExactly '{ "permissions": '
             ($warnings | Out-String) | Should -Match 'permissions.deny'
@@ -579,7 +579,7 @@ Describe "Register-PwshToClaudeCode" {
             $global:ShimFailAddCommand = 'C:\NEW\PowerShell.MCP.Proxy.exe'
             $global:ShimShellChoice = 'Disable'
 
-            Register-PwshToClaudeCode -DisableBuiltInShellTools -ErrorAction SilentlyContinue 6>$null
+            Add-ClaudeCodeEntry -DisableBuiltInShellTools -ErrorAction SilentlyContinue 6>$null
 
             $global:ShellPromptCount | Should -Be 0
             Test-Path (Get-SettingsPath) | Should -BeFalse

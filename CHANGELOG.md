@@ -17,6 +17,11 @@ without a matching section here fails the workflow on purpose. Add new version
 sections at the TOP of the file; keep older sections for history.
 -->
 
+# Version: 1.18.0
+
+## Breaking Changes
+- **`Add-PwshMcp` replaces `Register-PwshToClaudeCode`, `Register-PwshToClaudeDesktop` and `Register-PwshToOpenCode`.** Name the client as its first argument: `Add-PwshMcp ClaudeCode`, `Add-PwshMcp ClaudeDesktop`, `Add-PwshMcp OpenCode`, or several at once, `Add-PwshMcp ClaudeCode, ClaudeDesktop`. The parameters are the same as before (`-DisableBuiltInShellTools`, `-KeepBuiltInShellTools`, `-ConsoleLaunch`, `-NoProfile`, `-ConfigPath`), and so is what each client's entry gets. The old names are gone: a script that calls them needs the new one.
+
 # Version: 1.17.2
 
 ## Highlights

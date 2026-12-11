@@ -85,7 +85,6 @@ EngineReady, Owned, ProxyPid, AgentId, ClientName, ConsoleName and LastError pro
 ## RELATED LINKS
 
 - [Get-MCPProxyPath]()
-- [Register-PwshToClaudeCode]()
-- [Register-PwshToClaudeDesktop]()
+- [Add-PwshMcp]()
 - [Stop-AllPwsh]()
 

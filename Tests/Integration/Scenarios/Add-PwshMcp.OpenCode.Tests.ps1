@@ -1,4 +1,4 @@
-# Register-PwshToOpenCode edits OpenCode's global config (opencode.jsonc or
+# Add-OpenCodeEntry edits OpenCode's global config (opencode.jsonc or
 # opencode.json) in place: it repoints the first element of the "pwsh" entry's
 # "command" and keeps the flags after it, the entry's "environment", and the
 # rest of the file. Then it offers to deny OpenCode's built-in bash tool.
@@ -6,7 +6,7 @@
 # XDG_CONFIG_HOME is redirected to a temp directory for the duration, so these
 # never read or write the real OpenCode config.
 
-Describe "Register-PwshToOpenCode" {
+Describe "Add-OpenCodeEntry" {
     BeforeAll {
         $repoRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
         $psm1 = Join-Path $repoRoot 'Staging' 'PowerShell.MCP.psm1'
@@ -17,7 +17,7 @@ Describe "Register-PwshToOpenCode" {
         if ($parseErrors) { throw "PowerShell.MCP.psm1 has $($parseErrors.Count) parse error(s)." }
 
         # The cmdlet and the module-private helpers it calls.
-        foreach ($name in 'Register-PwshToOpenCode', 'Set-ProxyArgument', 'Get-OpenCodeConfigDirectory', 'Test-JsonComment') {
+        foreach ($name in 'Add-OpenCodeEntry', 'Set-ProxyArgument', 'Get-OpenCodeConfigDirectory', 'Test-JsonComment') {
             $ast = $moduleAst.FindAll({
                 param($node)
                 $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
@@ -72,7 +72,7 @@ Describe "Register-PwshToOpenCode" {
 
     Context "when there is no config file yet" {
         It "creates opencode.jsonc with a local server entry" {
-            Register-PwshToOpenCode 6>$null
+            Add-OpenCodeEntry 6>$null
 
             $entry = (Get-Config).mcp.pwsh
             $entry.type | Should -BeExactly 'local'
@@ -80,13 +80,13 @@ Describe "Register-PwshToOpenCode" {
         }
 
         It "names OpenCode's schema, as OpenCode does in a file it creates" {
-            Register-PwshToOpenCode 6>$null
+            Add-OpenCodeEntry 6>$null
 
             (Get-Config).'$schema' | Should -BeExactly 'https://opencode.ai/config.json'
         }
 
         It "writes command as an array even with no flags" {
-            Register-PwshToOpenCode 6>$null
+            Add-OpenCodeEntry 6>$null
 
             (Get-Content -LiteralPath (Join-Path $global:OpenCodeDir 'opencode.jsonc') -Raw) | Should -Match '"command":\s*\['
         }
@@ -107,13 +107,13 @@ Describe "Register-PwshToOpenCode" {
         }
 
         It "repoints the proxy and keeps the flags after it" {
-            Register-PwshToOpenCode 6>$null
+            Add-OpenCodeEntry 6>$null
 
             (Get-Config).mcp.pwsh.command | Should -Be @('C:\NEW\PowerShell.MCP.Proxy.exe', '--no-profile')
         }
 
         It "keeps the environment and other fields" {
-            Register-PwshToOpenCode 6>$null
+            Add-OpenCodeEntry 6>$null
 
             $entry = (Get-Config).mcp.pwsh
             $entry.environment.POWERSHELL_MCP_TIMEOUT_CEILING | Should -BeExactly '120'
@@ -126,7 +126,7 @@ Describe "Register-PwshToOpenCode" {
     # 60 s) and after 90 s with "timeout": 120000 (delivered).
     Context "the tool-call timeout" {
         It "gives a new entry a 180 s timeout and the 170 s ceiling with it" {
-            Register-PwshToOpenCode 6>$null
+            Add-OpenCodeEntry 6>$null
 
             $entry = (Get-Config).mcp.pwsh
             $entry.timeout | Should -Be 180000
@@ -138,7 +138,7 @@ Describe "Register-PwshToOpenCode" {
                 mcp = @{ pwsh = @{ type = 'local'; command = @('C:\OLD\PowerShell.MCP.Proxy.exe'); timeout = 30000 } }
             }
 
-            Register-PwshToOpenCode 6>$null
+            Add-OpenCodeEntry 6>$null
 
             $entry = (Get-Config).mcp.pwsh
             $entry.timeout | Should -Be 30000
@@ -150,7 +150,7 @@ Describe "Register-PwshToOpenCode" {
                 mcp = @{ pwsh = @{ type = 'local'; command = @('C:\OLD\PowerShell.MCP.Proxy.exe'); environment = @{ POWERSHELL_MCP_TIMEOUT_CEILING = '120'; OTHER = 'x' } } }
             }
 
-            Register-PwshToOpenCode 6>$null
+            Add-OpenCodeEntry 6>$null
 
             $entry = (Get-Config).mcp.pwsh
             $entry.timeout | Should -Be 180000
@@ -159,12 +159,12 @@ Describe "Register-PwshToOpenCode" {
         }
 
         It "does not change them on a later re-registration" {
-            Register-PwshToOpenCode 6>$null
+            Add-OpenCodeEntry 6>$null
             $config = Get-Config
             $config.mcp.pwsh.timeout = 240000
             Set-ConfigText 'opencode.jsonc' ($config | ConvertTo-Json -Depth 10)
 
-            Register-PwshToOpenCode 6>$null
+            Add-OpenCodeEntry 6>$null
 
             (Get-Config).mcp.pwsh.timeout | Should -Be 240000
         }
@@ -172,7 +172,7 @@ Describe "Register-PwshToOpenCode" {
 
     Context "proxy flags given as parameters" {
         It "adds --console-launch to a new entry" {
-            Register-PwshToOpenCode -ConsoleLaunch Minimized 6>$null
+            Add-OpenCodeEntry -ConsoleLaunch Minimized 6>$null
 
             (Get-Config).mcp.pwsh.command | Should -Be @('C:\NEW\PowerShell.MCP.Proxy.exe', '--console-launch', 'minimized')
         }
@@ -182,15 +182,15 @@ Describe "Register-PwshToOpenCode" {
                 mcp = @{ pwsh = @{ type = 'local'; command = @('C:\OLD\PowerShell.MCP.Proxy.exe', '--no-profile', '--console-launch', 'minimized') } }
             }
 
-            Register-PwshToOpenCode -NoProfile:$false 6>$null
+            Add-OpenCodeEntry -NoProfile:$false 6>$null
 
             (Get-Config).mcp.pwsh.command | Should -Be @('C:\NEW\PowerShell.MCP.Proxy.exe', '--console-launch', 'minimized')
         }
 
         It "a later plain re-registration keeps the option" {
-            Register-PwshToOpenCode -ConsoleLaunch Minimized 6>$null
+            Add-OpenCodeEntry -ConsoleLaunch Minimized 6>$null
 
-            Register-PwshToOpenCode 6>$null
+            Add-OpenCodeEntry 6>$null
 
             (Get-Config).mcp.pwsh.command | Should -Be @('C:\NEW\PowerShell.MCP.Proxy.exe', '--console-launch', 'minimized')
         }
@@ -200,7 +200,7 @@ Describe "Register-PwshToOpenCode" {
         It "uses opencode.json when only that exists" {
             Set-Config 'opencode.json' @{ theme = 'dark' }
 
-            Register-PwshToOpenCode 6>$null
+            Add-OpenCodeEntry 6>$null
 
             (Get-Config 'opencode.json').mcp.pwsh.type | Should -BeExactly 'local'
             Test-Path (Join-Path $global:OpenCodeDir 'opencode.jsonc') | Should -BeFalse
@@ -210,7 +210,7 @@ Describe "Register-PwshToOpenCode" {
             Set-Config 'opencode.jsonc' @{ theme = 'dark' }
             Set-Config 'opencode.json' @{ mcp = @{ pwsh = @{ type = 'local'; command = @('C:\OLD\PowerShell.MCP.Proxy.exe') } } }
 
-            Register-PwshToOpenCode 6>$null
+            Add-OpenCodeEntry 6>$null
 
             (Get-Config 'opencode.json').mcp.pwsh.command | Should -Be @('C:\NEW\PowerShell.MCP.Proxy.exe')
             (Get-Config 'opencode.jsonc').ContainsKey('mcp') | Should -BeFalse
@@ -220,7 +220,7 @@ Describe "Register-PwshToOpenCode" {
             Set-Config 'opencode.jsonc' @{ mcp = @{ pwsh = @{ type = 'local'; command = @('C:\A\PowerShell.MCP.Proxy.exe') } } }
             Set-Config 'opencode.json' @{ mcp = @{ pwsh = @{ type = 'local'; command = @('C:\B\PowerShell.MCP.Proxy.exe') } } }
 
-            Register-PwshToOpenCode -ErrorVariable failures -ErrorAction SilentlyContinue 6>$null
+            Add-OpenCodeEntry -ErrorVariable failures -ErrorAction SilentlyContinue 6>$null
 
             (Get-Config 'opencode.jsonc').mcp.pwsh.command | Should -Be @('C:\A\PowerShell.MCP.Proxy.exe')
             (Get-Config 'opencode.json').mcp.pwsh.command | Should -Be @('C:\B\PowerShell.MCP.Proxy.exe')
@@ -230,7 +230,7 @@ Describe "Register-PwshToOpenCode" {
         It "writes under mcp.servers in a file that already uses that form" {
             Set-Config 'opencode.jsonc' @{ mcp = @{ servers = @{ other = @{ type = 'local'; command = @('npx', 'x') } } } }
 
-            Register-PwshToOpenCode 6>$null
+            Add-OpenCodeEntry 6>$null
 
             $config = Get-Config
             $config.mcp.servers.pwsh.command | Should -Be @('C:\NEW\PowerShell.MCP.Proxy.exe')
@@ -240,7 +240,7 @@ Describe "Register-PwshToOpenCode" {
         It "-ConfigPath edits the file given instead" {
             $projectFile = Join-Path $script:sandbox 'project' 'opencode.json'
 
-            Register-PwshToOpenCode -ConfigPath $projectFile 6>$null
+            Add-OpenCodeEntry -ConfigPath $projectFile 6>$null
 
             (Get-Content -LiteralPath $projectFile -Raw | ConvertFrom-Json -AsHashtable).mcp.pwsh.type | Should -BeExactly 'local'
             Test-Path $global:OpenCodeDir | Should -BeFalse
@@ -254,7 +254,7 @@ Describe "Register-PwshToOpenCode" {
                 mcp   = @{ splash = @{ type = 'local'; command = @('npx', '-y', 'splashshell@latest') } }
             }
 
-            Register-PwshToOpenCode 6>$null
+            Add-OpenCodeEntry 6>$null
 
             $config = Get-Config
             $config.theme | Should -BeExactly 'dark'
@@ -267,7 +267,7 @@ Describe "Register-PwshToOpenCode" {
             $text = "{`n  // my settings`n  ""theme"": ""dark""`n}"
             Set-ConfigText 'opencode.jsonc' $text
 
-            Register-PwshToOpenCode -ErrorVariable failures -ErrorAction SilentlyContinue 6>$null
+            Add-OpenCodeEntry -ErrorVariable failures -ErrorAction SilentlyContinue 6>$null
 
             Get-Content -LiteralPath (Join-Path $global:OpenCodeDir 'opencode.jsonc') -Raw | Should -BeExactly $text
             ($failures | Out-String) | Should -Match 'has comments'
@@ -277,7 +277,7 @@ Describe "Register-PwshToOpenCode" {
         It "does not mistake // inside a string for a comment" {
             Set-Config 'opencode.jsonc' @{ '$schema' = 'https://opencode.ai/config.json' }
 
-            Register-PwshToOpenCode 6>$null
+            Add-OpenCodeEntry 6>$null
 
             (Get-Config).mcp.pwsh.type | Should -BeExactly 'local'
         }
@@ -285,7 +285,7 @@ Describe "Register-PwshToOpenCode" {
         It "leaves invalid JSON unchanged and reports an error" {
             Set-ConfigText 'opencode.jsonc' '{ "mcp": '
 
-            Register-PwshToOpenCode -ErrorVariable failures -ErrorAction SilentlyContinue 6>$null
+            Add-OpenCodeEntry -ErrorVariable failures -ErrorAction SilentlyContinue 6>$null
 
             Get-Content -LiteralPath (Join-Path $global:OpenCodeDir 'opencode.jsonc') -Raw | Should -BeExactly '{ "mcp": '
             ($failures | Out-String) | Should -Match 'nothing was changed'
@@ -295,7 +295,7 @@ Describe "Register-PwshToOpenCode" {
             Set-Config 'opencode.jsonc' @{ theme = 'dark' }
             Set-ConfigText 'opencode.json' '{ broken'
 
-            Register-PwshToOpenCode -ErrorAction SilentlyContinue 6>$null
+            Add-OpenCodeEntry -ErrorAction SilentlyContinue 6>$null
 
             (Get-Config 'opencode.jsonc').ContainsKey('mcp') | Should -BeFalse
         }
@@ -303,7 +303,7 @@ Describe "Register-PwshToOpenCode" {
         It "treats an empty file as an empty config" {
             Set-ConfigText 'opencode.jsonc' ''
 
-            Register-PwshToOpenCode 6>$null
+            Add-OpenCodeEntry 6>$null
 
             (Get-Config).mcp.pwsh.type | Should -BeExactly 'local'
         }
@@ -311,7 +311,7 @@ Describe "Register-PwshToOpenCode" {
 
     Context "the built-in bash tool" {
         It "-DisableBuiltInShellTools denies it without asking" {
-            Register-PwshToOpenCode -DisableBuiltInShellTools 6>$null
+            Add-OpenCodeEntry -DisableBuiltInShellTools 6>$null
 
             (Get-Config).permission.bash | Should -BeExactly 'deny'
             $global:ShellPromptCount | Should -Be 0
@@ -320,14 +320,14 @@ Describe "Register-PwshToOpenCode" {
         It "asks, and denies it when the answer is Disable" {
             $global:ShimShellChoice = 'Disable'
 
-            Register-PwshToOpenCode 6>$null
+            Add-OpenCodeEntry 6>$null
 
             $global:ShellPromptCount | Should -Be 1
             (Get-Config).permission.bash | Should -BeExactly 'deny'
         }
 
         It "asks, and changes nothing when the answer is Keep" {
-            Register-PwshToOpenCode 6>$null
+            Add-OpenCodeEntry 6>$null
 
             $global:ShellPromptCount | Should -Be 1
             (Get-Config).ContainsKey('permission') | Should -BeFalse
@@ -336,13 +336,13 @@ Describe "Register-PwshToOpenCode" {
         It "changes nothing when no one can answer" {
             $global:ShimShellChoice = 'CannotAsk'
 
-            Register-PwshToOpenCode 6>$null
+            Add-OpenCodeEntry 6>$null
 
             (Get-Config).ContainsKey('permission') | Should -BeFalse
         }
 
         It "-KeepBuiltInShellTools does not ask" {
-            Register-PwshToOpenCode -KeepBuiltInShellTools 6>$null
+            Add-OpenCodeEntry -KeepBuiltInShellTools 6>$null
 
             $global:ShellPromptCount | Should -Be 0
         }
@@ -350,7 +350,7 @@ Describe "Register-PwshToOpenCode" {
         It "does not ask when it is already denied, and keeps other permissions" {
             Set-Config 'opencode.jsonc' @{ permission = @{ bash = 'deny'; edit = 'ask' } }
 
-            Register-PwshToOpenCode 6>$null
+            Add-OpenCodeEntry 6>$null
 
             $global:ShellPromptCount | Should -Be 0
             (Get-Config).permission.edit | Should -BeExactly 'ask'
@@ -359,7 +359,7 @@ Describe "Register-PwshToOpenCode" {
         It "leaves pattern rules for bash alone" {
             Set-Config 'opencode.jsonc' @{ permission = @{ bash = @{ 'git status' = 'allow'; '*' = 'ask' } } }
 
-            Register-PwshToOpenCode -DisableBuiltInShellTools -WarningVariable warnings -WarningAction SilentlyContinue 6>$null
+            Add-OpenCodeEntry -DisableBuiltInShellTools -WarningVariable warnings -WarningAction SilentlyContinue 6>$null
 
             (Get-Config).permission.bash.'git status' | Should -BeExactly 'allow'
             ($warnings | Out-String) | Should -Match 'rules of its own'
@@ -368,7 +368,7 @@ Describe "Register-PwshToOpenCode" {
         It "is not touched when the registration fails" {
             Set-ConfigText 'opencode.jsonc' "{ /* c */ ""theme"": ""dark"" }"
 
-            Register-PwshToOpenCode -DisableBuiltInShellTools -ErrorAction SilentlyContinue 6>$null
+            Add-OpenCodeEntry -DisableBuiltInShellTools -ErrorAction SilentlyContinue 6>$null
 
             $global:ShellPromptCount | Should -Be 0
             Get-Content -LiteralPath (Join-Path $global:OpenCodeDir 'opencode.jsonc') -Raw | Should -Not -Match 'permission'
@@ -377,13 +377,13 @@ Describe "Register-PwshToOpenCode" {
 
     Context "writing the file" {
         It "leaves no temporary file behind" {
-            Register-PwshToOpenCode -DisableBuiltInShellTools 6>$null
+            Add-OpenCodeEntry -DisableBuiltInShellTools 6>$null
 
             @(Get-ChildItem -LiteralPath $global:OpenCodeDir -Filter '*.tmp').Count | Should -Be 0
         }
 
         It "writes UTF-8 without a BOM" {
-            Register-PwshToOpenCode 6>$null
+            Add-OpenCodeEntry 6>$null
 
             [System.IO.File]::ReadAllBytes((Join-Path $global:OpenCodeDir 'opencode.jsonc'))[0] | Should -Be ([byte][char]'{')
         }

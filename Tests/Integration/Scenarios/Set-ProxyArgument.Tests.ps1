@@ -1,5 +1,5 @@
 # Set-ProxyArgument writes the proxy flags into an MCP entry's "args" for
-# Register-PwshToClaudeCode and Register-PwshToClaudeDesktop; the proxy reads
+# Add-PwshMcp (Add-ClaudeCodeEntry, Add-ClaudeDesktopEntry); the proxy reads
 # them back (Program.cs, PwshLauncherShared.ParseConsoleLaunch). The two sides
 # are tested apart, so a flag renamed or a mode added on one side would pass
 # both suites and only fail on a user's machine. The last Describe here reads
@@ -116,7 +116,7 @@ Describe "Proxy flags: the cmdlets and the proxy agree" {
             Should -Be @($script:noProfileFlag)
     }
 
-    It "offers exactly the proxy's console-launch modes in <_>" -ForEach 'Register-PwshToClaudeCode', 'Register-PwshToClaudeDesktop' {
+    It "offers exactly the proxy's console-launch modes in <_>" -ForEach 'Add-PwshMcp', 'Add-ClaudeCodeEntry', 'Add-ClaudeDesktopEntry', 'Add-OpenCodeEntry' {
         Get-ValidateSet $_ 'ConsoleLaunch' | Sort-Object | Should -Be ($script:consoleLaunchModes | Sort-Object)
     }
 
