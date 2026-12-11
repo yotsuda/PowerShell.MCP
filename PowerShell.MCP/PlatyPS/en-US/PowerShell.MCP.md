@@ -24,7 +24,7 @@ Insert lines into a text file at a specific position or at the end
 
 ### [Add-PwshMcp](Add-PwshMcp.md)
 
-Adds PowerShell.MCP to an AI client (Claude Code, Claude Desktop, OpenCode) as its "pwsh" MCP server. Register-PwshToClaudeCode, Register-PwshToClaudeDesktop and Register-PwshToOpenCode, its names before 1.18.0, still work with a warning that they are obsolete.
+Adds PowerShell.MCP to an AI client (Claude Code, Claude Desktop, OpenCode) as its "pwsh" MCP server.
 
 ### [Get-MCPOwner](Get-MCPOwner.md)
 
