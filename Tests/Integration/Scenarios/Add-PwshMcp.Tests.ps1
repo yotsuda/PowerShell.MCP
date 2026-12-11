@@ -83,3 +83,63 @@ Describe "Add-PwshMcp" {
         $script:calls.Count | Should -Be 0
     }
 }
+
+# The names before 1.18.0 stay for a while, marked obsolete: people run them
+# after Update-Module from the instructions of the version before. Each warns
+# and hands its client and parameters to Add-PwshMcp, a stand-in here.
+Describe "Register-PwshTo* (obsolete)" {
+    BeforeAll {
+        $repoRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
+        $psm1 = Join-Path $repoRoot 'Staging' 'PowerShell.MCP.psm1'
+        $moduleAst = [System.Management.Automation.Language.Parser]::ParseFile($psm1, [ref]$null, [ref]$null)
+        foreach ($name in 'Register-PwshToClaudeCode', 'Register-PwshToClaudeDesktop', 'Register-PwshToOpenCode') {
+            $functionAst = $moduleAst.FindAll({
+                param($node)
+                $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
+            }, $true) | Select-Object -First 1
+            if (-not $functionAst) { throw "$name was not found in the module." }
+            . ([scriptblock]::Create($functionAst.Extent.Text))
+        }
+
+        $script:forwarded = [System.Collections.Generic.List[object]]::new()
+        function Add-PwshMcp { [CmdletBinding()] param([Parameter(Position = 0)][string[]]$Client, [string]$ConsoleLaunch, [switch]$NoProfile, [switch]$DisableBuiltInShellTools, [switch]$KeepBuiltInShellTools, [string]$ConfigPath) $script:forwarded.Add([pscustomobject]@{ Client = $Client; Bound = [hashtable]$PSBoundParameters }) }
+    }
+
+    BeforeEach { $script:forwarded.Clear() }
+
+    It "<Name> is marked obsolete, naming Add-PwshMcp <Client>" -ForEach @(
+        @{ Name = 'Register-PwshToClaudeCode'; Client = 'ClaudeCode' }
+        @{ Name = 'Register-PwshToClaudeDesktop'; Client = 'ClaudeDesktop' }
+        @{ Name = 'Register-PwshToOpenCode'; Client = 'OpenCode' }
+    ) {
+        $obsolete = (Get-Command $Name).ScriptBlock.Attributes | Where-Object { $_ -is [System.ObsoleteAttribute] }
+        $obsolete.Message | Should -BeLike "Use Add-PwshMcp $Client.*"
+    }
+
+    It "<Name> warns and does what Add-PwshMcp <Client> does" -ForEach @(
+        @{ Name = 'Register-PwshToClaudeCode'; Client = 'ClaudeCode' }
+        @{ Name = 'Register-PwshToClaudeDesktop'; Client = 'ClaudeDesktop' }
+        @{ Name = 'Register-PwshToOpenCode'; Client = 'OpenCode' }
+    ) {
+        # PowerShell writes the obsolete warning itself, into the caller's
+        # warning stream: -WarningVariable on the command does not see it.
+        $warned = @(& $Name -ConsoleLaunch Minimized -NoProfile:$false 3>&1 6>$null) |
+            Where-Object { $_ -is [System.Management.Automation.WarningRecord] }
+        $warned.Message | Should -BeLike "*Add-PwshMcp $Client*"
+        $script:forwarded.Count | Should -Be 1
+        $script:forwarded[0].Client | Should -Be $Client
+        $script:forwarded[0].Bound['ConsoleLaunch'] | Should -Be 'Minimized'
+        $script:forwarded[0].Bound.ContainsKey('NoProfile') | Should -BeTrue
+        [bool]$script:forwarded[0].Bound['NoProfile'] | Should -BeFalse
+    }
+
+    It "Register-PwshToClaudeCode passes on -DisableBuiltInShellTools" {
+        Register-PwshToClaudeCode -DisableBuiltInShellTools -WarningAction SilentlyContinue 6>$null
+        $script:forwarded[0].Bound['DisableBuiltInShellTools'] | Should -BeTrue
+    }
+
+    It "Register-PwshToOpenCode passes on -ConfigPath" {
+        Register-PwshToOpenCode -ConfigPath .\opencode.json -WarningAction SilentlyContinue 6>$null
+        $script:forwarded[0].Bound['ConfigPath'] | Should -Be '.\opencode.json'
+    }
+}

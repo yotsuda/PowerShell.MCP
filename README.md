@@ -131,6 +131,8 @@ Each version installs into its own folder, so run `Add-PwshMcp` again after upda
 2. In **another new** window (so it loads the new version): run `chmod +x` (Linux/macOS) and `Add-PwshMcp` again for your clients. Existing arguments and environment variables are kept. Other clients: update the path from `Get-MCPProxyPath -Escape`.
 3. Close the old console windows (`#12345 Taxi`) and restart your MCP client.
 
+Before 1.18.0, `Add-PwshMcp` was `Register-PwshToClaudeCode`, `Register-PwshToClaudeDesktop` and `Register-PwshToOpenCode`. Those names still work, with a warning that they are obsolete, and will be removed in a later version.
+
 Old versions can be removed with `Uninstall-PSResource PowerShell.MCP -Version <old version>`.
 
 ## Configuration

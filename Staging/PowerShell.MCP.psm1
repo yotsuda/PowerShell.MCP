@@ -1055,6 +1055,91 @@ function Add-PwshMcp {
     }
 }
 
+# The names before Add-PwshMcp (1.18.0). Most people run them right after
+# Update-Module, from instructions written for the version before, so they
+# stay for a while: each one is marked obsolete, which makes PowerShell warn
+# when it runs, and does what Add-PwshMcp does for its client. To be removed in
+# a later version.
+
+<#
+.SYNOPSIS
+    Obsolete: use Add-PwshMcp ClaudeCode.
+
+.DESCRIPTION
+    Does what Add-PwshMcp ClaudeCode does, with the same parameters, and warns
+    that it is obsolete. It will be removed in a later version.
+#>
+function Register-PwshToClaudeCode {
+    [System.Obsolete('Use Add-PwshMcp ClaudeCode. Register-PwshToClaudeCode will be removed in a later version.')]
+    [CmdletBinding(DefaultParameterSetName = 'Ask')]
+    param(
+        [Parameter(ParameterSetName = 'Disable')]
+        [switch]$DisableBuiltInShellTools,
+
+        [Parameter(ParameterSetName = 'Keep')]
+        [switch]$KeepBuiltInShellTools,
+
+        [ValidateSet('Auto', 'Handoff', 'Minimized')]
+        [string]$ConsoleLaunch,
+
+        [switch]$NoProfile
+    )
+
+    Add-PwshMcp ClaudeCode @PSBoundParameters
+}
+
+<#
+.SYNOPSIS
+    Obsolete: use Add-PwshMcp ClaudeDesktop.
+
+.DESCRIPTION
+    Does what Add-PwshMcp ClaudeDesktop does, with the same parameters, and
+    warns that it is obsolete. It will be removed in a later version.
+#>
+function Register-PwshToClaudeDesktop {
+    [System.Obsolete('Use Add-PwshMcp ClaudeDesktop. Register-PwshToClaudeDesktop will be removed in a later version.')]
+    [CmdletBinding()]
+    param(
+        [ValidateSet('Auto', 'Handoff', 'Minimized')]
+        [string]$ConsoleLaunch,
+
+        [switch]$NoProfile,
+
+        [string]$ConfigPath
+    )
+
+    Add-PwshMcp ClaudeDesktop @PSBoundParameters
+}
+
+<#
+.SYNOPSIS
+    Obsolete: use Add-PwshMcp OpenCode.
+
+.DESCRIPTION
+    Does what Add-PwshMcp OpenCode does, with the same parameters, and warns
+    that it is obsolete. It will be removed in a later version.
+#>
+function Register-PwshToOpenCode {
+    [System.Obsolete('Use Add-PwshMcp OpenCode. Register-PwshToOpenCode will be removed in a later version.')]
+    [CmdletBinding(DefaultParameterSetName = 'Ask')]
+    param(
+        [Parameter(ParameterSetName = 'Disable')]
+        [switch]$DisableBuiltInShellTools,
+
+        [Parameter(ParameterSetName = 'Keep')]
+        [switch]$KeepBuiltInShellTools,
+
+        [ValidateSet('Auto', 'Handoff', 'Minimized')]
+        [string]$ConsoleLaunch,
+
+        [switch]$NoProfile,
+
+        [string]$ConfigPath
+    )
+
+    Add-PwshMcp OpenCode @PSBoundParameters
+}
+
 
 $ExecutionContext.SessionState.Module.OnRemove = {
     try {

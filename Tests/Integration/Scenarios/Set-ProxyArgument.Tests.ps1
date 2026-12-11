@@ -116,7 +116,7 @@ Describe "Proxy flags: the cmdlets and the proxy agree" {
             Should -Be @($script:noProfileFlag)
     }
 
-    It "offers exactly the proxy's console-launch modes in <_>" -ForEach 'Add-PwshMcp', 'Add-ClaudeCodeEntry', 'Add-ClaudeDesktopEntry', 'Add-OpenCodeEntry' {
+    It "offers exactly the proxy's console-launch modes in <_>" -ForEach 'Add-PwshMcp', 'Add-ClaudeCodeEntry', 'Add-ClaudeDesktopEntry', 'Add-OpenCodeEntry', 'Register-PwshToClaudeCode', 'Register-PwshToClaudeDesktop', 'Register-PwshToOpenCode' {
         Get-ValidateSet $_ 'ConsoleLaunch' | Sort-Object | Should -Be ($script:consoleLaunchModes | Sort-Object)
     }
 

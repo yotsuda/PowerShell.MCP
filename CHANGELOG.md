@@ -8,7 +8,7 @@ grouped under a `# Version: X.Y.Z` heading, newest first. Releases earlier than
 <!--
 Format contract (load-bearing — do not change the heading shape):
   # Version: X.Y.Z
-  ## Highlights / New Features / Improvements / Bug Fixes / Breaking Changes / Internal
+  ## Highlights / New Features / Improvements / Bug Fixes / Deprecations / Breaking Changes / Internal
   - Bullet point
 
 The release.yml workflow extracts the section whose heading matches the pushed
@@ -19,8 +19,11 @@ sections at the TOP of the file; keep older sections for history.
 
 # Version: 1.18.0
 
-## Breaking Changes
-- **`Add-PwshMcp` replaces `Register-PwshToClaudeCode`, `Register-PwshToClaudeDesktop` and `Register-PwshToOpenCode`.** Name the client as its first argument: `Add-PwshMcp ClaudeCode`, `Add-PwshMcp ClaudeDesktop`, `Add-PwshMcp OpenCode`, or several at once, `Add-PwshMcp ClaudeCode, ClaudeDesktop`. The parameters are the same as before (`-DisableBuiltInShellTools`, `-KeepBuiltInShellTools`, `-ConsoleLaunch`, `-NoProfile`, `-ConfigPath`), and so is what each client's entry gets. The old names are gone: a script that calls them needs the new one.
+## Highlights
+- **`Add-PwshMcp` adds PowerShell.MCP to your AI clients, in place of `Register-PwshToClaudeCode`, `Register-PwshToClaudeDesktop` and `Register-PwshToOpenCode`.** Name the client as its first argument: `Add-PwshMcp ClaudeCode`, `Add-PwshMcp ClaudeDesktop`, `Add-PwshMcp OpenCode`, or several at once, `Add-PwshMcp ClaudeCode, ClaudeDesktop`. The parameters are the same as before (`-DisableBuiltInShellTools`, `-KeepBuiltInShellTools`, `-ConsoleLaunch`, `-NoProfile`, `-ConfigPath`), and so is what each client's entry gets.
+
+## Deprecations
+- **`Register-PwshToClaudeCode`, `Register-PwshToClaudeDesktop` and `Register-PwshToOpenCode` still work, and warn that they are obsolete.** Each does what `Add-PwshMcp` does for its client. They will be removed in a later version: change scripts and notes that call them to `Add-PwshMcp`.
 
 # Version: 1.17.2
 
