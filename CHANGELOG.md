@@ -21,9 +21,22 @@ sections at the TOP of the file; keep older sections for history.
 
 ## Highlights
 - **`Add-PwshMcp` adds PowerShell.MCP to your AI clients, in place of `Register-PwshToClaudeCode`, `Register-PwshToClaudeDesktop` and `Register-PwshToOpenCode`.** Name the client as its first argument: `Add-PwshMcp ClaudeCode`, `Add-PwshMcp ClaudeDesktop`, `Add-PwshMcp OpenCode`, or several at once, `Add-PwshMcp ClaudeCode, ClaudeDesktop`. The parameters are the same as before (`-DisableBuiltInShellTools`, `-KeepBuiltInShellTools`, `-ConsoleLaunch`, `-NoProfile`, `-ConfigPath`), and so is what each client's entry gets.
+- **`close_console` returns what a command it ends had shown.** Closing a console stuck in a command used to lose everything that command had printed, which is often what tells the AI why it hung.
+- **The proxy uses System.Text.Json 10.0.16,** which fixes two denial-of-service vulnerabilities (CVE-2026-128145, CVE-2026-136570) in the 10.0.3 that came with the MCP SDK.
+
+## Improvements
+- **`close_console` returns the output of the command it ends** ([#61](https://github.com/yotsuda/PowerShell.MCP/issues/61)). A command that `close_console` kills never finishes, so its result was never built, and the AI got only "✓ Closed console". Now the response also carries what the command had shown in its console until then, under its own heading ("⚠ What the command still running had shown in its console when the console was closed"): its output, warnings and errors, `Write-Host` lines and a native program's output, as plain text, the last 16 KB at most. The console keeps this text while an AI command runs and gives it from its pipe thread, without waiting for the command; a console that does not answer within 2 s is closed anyway. Output PowerShell had not written yet is not there: chiefly a table, which `Out-Host` holds back until more objects arrive or the pipeline ends.
+- **`Get-MCPSession` groups its table by client,** each group under a "Client:" heading, with unowned consoles last. Within a client, sessions with a name come first, by name, then the others by ProxyPid; within a session, the main agent's consoles come before its sub-agents'. A new **Agent** column shows `default` for the main agent and `sa-...` for a sub-agent, so the order can be read from the table.
+
+## Bug Fixes
+- **System.Text.Json 10.0.16 in the proxy.** ModelContextProtocol 1.1.0 brings System.Text.Json 10.0.3, which has two high-severity denial-of-service vulnerabilities (CVE-2026-128145, CVE-2026-136570). The proxy now references 10.0.16, where both are fixed.
 
 ## Deprecations
 - **`Register-PwshToClaudeCode`, `Register-PwshToClaudeDesktop` and `Register-PwshToOpenCode` still work, and warn that they are obsolete.** Each does what `Add-PwshMcp` does for its client. They will be removed in a later version: change scripts and notes that call them to `Add-PwshMcp`.
+
+## Internal
+- **A console that is not back at its prompt 30 s after a cancel writes a diagnostic log** to `PowerShell.MCP.Diagnostics\stall-<pid>-<time>.log` in the temp folder (`%TEMP%` on Windows): the engine's recent steps, the console's input mode and pending input, and its child processes, with the time it got back added later. It is there to find out why a console has twice taken over ten minutes to come back after a cancel, and changes nothing in how consoles behave. If it happens to you, please attach that file to an issue.
+- **Releases are signed through Azure Key Vault.** The code-signing key never leaves Key Vault and is no longer stored on GitHub; the release job signs in to Azure by OIDC and checks the signer's thumbprint. The GitHub workflows only read the repository by default, keep no token after checkout, pin actions to commits, and run on Node 24.
 
 # Version: 1.17.2
 
