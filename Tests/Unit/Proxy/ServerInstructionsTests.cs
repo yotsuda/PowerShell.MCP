@@ -44,4 +44,45 @@ public class ServerInstructionsTests
     {
         Assert.Contains(phrase, ProxyProgram.ServerInstructions);
     }
+
+    [Fact]
+    public void RequireAgentId_FitsInTheLimit_CountedInUtf8Bytes()
+    {
+        var bytes = Encoding.UTF8.GetByteCount(ProxyProgram.BuildServerInstructions(requireAgentId: true));
+        Assert.True(bytes <= ProxyProgram.MaxServerInstructionsBytes,
+            $"ServerInstructions with --require-agent-id is {bytes} UTF-8 bytes; clients cut it at {ProxyProgram.MaxServerInstructionsBytes}.");
+    }
+
+    [Fact]
+    public void RequireAgentId_TellsTheAiToStartConsoleFirst_RightAfterTheOpeningLine()
+    {
+        var text = ProxyProgram.BuildServerInstructions(requireAgentId: true);
+        var openingEnd = text.IndexOf('\n') + 1;
+        Assert.StartsWith(ProxyProgram.RequireAgentIdInstruction, text.Substring(openingEnd));
+        Assert.Contains("start_console with is_subagent=true", ProxyProgram.RequireAgentIdInstruction);
+    }
+
+    [Fact]
+    public void RequireAgentId_KeepsTheRulesBeforeTheSetupSteps()
+    {
+        var text = ProxyProgram.BuildServerInstructions(requireAgentId: true);
+        Assert.True(text.IndexOf("Rules:", StringComparison.Ordinal) < text.IndexOf("Setup (", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void WithoutRequireAgentId_TheTextIsUnchanged()
+    {
+        Assert.Equal(ProxyProgram.ServerInstructions, ProxyProgram.BuildServerInstructions(requireAgentId: false));
+        Assert.DoesNotContain("--require-agent-id", ProxyProgram.ServerInstructions);
+    }
+
+    [Fact]
+    public void RequireAgentId_GivesUpOnlyTheFirstConnectionParagraph_ToMakeRoom()
+    {
+        Assert.Contains(ProxyProgram.DroppedUnderRequireAgentId, ProxyProgram.ServerInstructions);
+        var text = ProxyProgram.BuildServerInstructions(requireAgentId: true);
+        Assert.DoesNotContain(ProxyProgram.DroppedUnderRequireAgentId, text);
+        Assert.Contains("Then use the *_remote_* tools", text);
+        Assert.Contains("do not create services, scheduled tasks, accounts or firewall rules", text);
+    }
 }
