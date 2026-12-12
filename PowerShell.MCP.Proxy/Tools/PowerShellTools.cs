@@ -537,7 +537,7 @@ If the target has unsubmitted text at its prompt, a human is typing in it: the f
 
         try
         {
-            System.Diagnostics.Process.GetProcessById(pid).Kill();
+            ConsoleTermination.Terminate(pid);
         }
         catch (ArgumentException)
         {
