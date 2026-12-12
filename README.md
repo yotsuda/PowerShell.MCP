@@ -170,6 +170,25 @@ Old versions can be removed with `Uninstall-PSResource PowerShell.MCP -Version <
 
 Set these as user or system environment variables, not in the MCP client's `env` block: consoles are separate terminal windows and do not inherit the proxy's environment.
 
+### Output truncation threshold
+
+By default, PowerShell.MCP saves command output longer than 15,000 characters to a temporary file and returns a head-and-tail preview. Set `POWERSHELL_MCP_OUTPUT_TRUNCATION_THRESHOLD` to an integer greater than 3,000 to change the threshold. Unset or invalid values use the 15,000-character default.
+
+On **Windows**, set a user environment variable for new PowerShell consoles. This example sets the threshold to 2,097,152 characters.
+
+```powershell
+[Environment]::SetEnvironmentVariable(
+    'POWERSHELL_MCP_OUTPUT_TRUNCATION_THRESHOLD',
+    '2097152',
+    'User')
+```
+
+On **Linux and macOS**, run this in the PowerShell console that handles MCP commands. To keep the setting, add the same line to the PowerShell profile loaded by that console.
+
+```powershell
+$env:POWERSHELL_MCP_OUTPUT_TRUNCATION_THRESHOLD = '2097152'
+```
+
 ### Timeout ceiling
 
 A blocking call waits at most **30 minutes in Claude Code 2.1.337 and later** (which moves a call still running at 120 s to a background task and delivers its result when it ends), **170 s in older Claude Code** and **50 s elsewhere**; past that the command keeps running and its result arrives with the next tool call. If your client waits longer, set `POWERSHELL_MCP_TIMEOUT_CEILING` (seconds, max 1800) in the client's `env` block (Claude Code CLI: `claude mcp add -e POWERSHELL_MCP_TIMEOUT_CEILING=120 …`). OpenCode gives up on a tool call after 60 s unless the entry has a `timeout`, so `Add-PwshMcp OpenCode` sets `"timeout": 180000` and `POWERSHELL_MCP_TIMEOUT_CEILING=170` together on an entry that has no `timeout` yet.

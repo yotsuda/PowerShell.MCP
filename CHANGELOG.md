@@ -17,6 +17,11 @@ without a matching section here fails the workflow on purpose. Add new version
 sections at the TOP of the file; keep older sections for history.
 -->
 
+# Version: 1.18.1
+
+## Improvements
+- **The output truncation threshold is configurable.** Set `POWERSHELL_MCP_OUTPUT_TRUNCATION_THRESHOLD` to an integer greater than 3,000 characters. New console processes use the setting. Unset or invalid values use the 15,000-character default.
+
 # Version: 1.18.0
 
 ## Highlights
