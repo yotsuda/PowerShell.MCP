@@ -309,6 +309,23 @@ jobs:
 
         Write-Host "`n=== All tests passed ===" -ForegroundColor Green
 
+    - name: Run Pester tests
+      # Tests/Integration: the text-file cmdlets (loaded from the module placed
+      # above, by autoload), and the module's own functions — Add-PwshMcp and
+      # the flags Set-ProxyArgument writes against the ones Program.cs reads.
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        if (-not (Get-Module Pester -ListAvailable | Where-Object Version -ge '5.5.0')) {
+          Install-Module Pester -MinimumVersion 5.5.0 -Scope CurrentUser -Force -SkipPublisherCheck
+        }
+        Import-Module Pester -MinimumVersion 5.5.0
+        $config = New-PesterConfiguration
+        $config.Run.Path = 'Tests'
+        $config.Run.Throw = $true
+        $config.Output.Verbosity = 'Normal'
+        Invoke-Pester -Configuration $config
+
     - name: Test timer event polling mechanism (non-Windows)
       if: runner.os != 'Windows'
       shell: pwsh
