@@ -334,6 +334,8 @@ jobs:
           [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_B64))
           $pw = ConvertTo-SecureString $env:PFX_PW -AsPlainText -Force
           $cert = Get-PfxCertificate -FilePath $pfx -Password $pw
+          # The key is read: the file of it is not left for the steps after this one (the checks, the publish).
+          Remove-Item $pfx -Force
           $stage = '${{ steps.stage.outputs.stage }}'
 
           # Sign ONLY the native Windows binaries. Script files (psd1 / psm1) are
