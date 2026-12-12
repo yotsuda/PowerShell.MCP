@@ -197,7 +197,7 @@ Describe "Show-TextFiles Integration Tests" {
         }
 
         It "H10. errors when a directory path is specified" {
-            $tempDir = Join-Path $env:TEMP "TestDir_$(Get-Random)"
+            $tempDir = Join-Path ([System.IO.Path]::GetTempPath()) "TestDir_$(Get-Random)"
             New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
             
             try {
@@ -213,25 +213,34 @@ Describe "Show-TextFiles Integration Tests" {
             Set-Content -Path $protectedFile -Value "Protected content"
 
             try {
-                # Set to deny read
-                $acl = Get-Acl $protectedFile
-                $accessRule = New-Object System.Security.AccessControl.FileSystemAccessRule(
-                    [System.Security.Principal.WindowsIdentity]::GetCurrent().Name,
-                    "Read",
-                    "Deny"
-                )
-                $acl.AddAccessRule($accessRule)
-                Set-Acl -Path $protectedFile -AclObject $acl
-                
+                # Take away read: a Deny ACE on Windows, no permission bits elsewhere
+                if ($IsWindows) {
+                    $acl = Get-Acl $protectedFile
+                    $accessRule = New-Object System.Security.AccessControl.FileSystemAccessRule(
+                        [System.Security.Principal.WindowsIdentity]::GetCurrent().Name,
+                        "Read",
+                        "Deny"
+                    )
+                    $acl.AddAccessRule($accessRule)
+                    Set-Acl -Path $protectedFile -AclObject $acl
+                }
+                else {
+                    [System.IO.File]::SetUnixFileMode($protectedFile, [System.IO.UnixFileMode]::None)
+                }
+
                 { Show-TextFiles -Path $protectedFile -ErrorAction Stop } | Should -Throw
             }
             finally {
-                # Reset the ACL
-                $acl = Get-Acl $protectedFile
-                $acl.Access | Where-Object { $_.AccessControlType -eq "Deny" } | ForEach-Object {
-                    $acl.RemoveAccessRule($_) | Out-Null
+                if ($IsWindows) {
+                    $acl = Get-Acl $protectedFile
+                    $acl.Access | Where-Object { $_.AccessControlType -eq "Deny" } | ForEach-Object {
+                        $acl.RemoveAccessRule($_) | Out-Null
+                    }
+                    Set-Acl -Path $protectedFile -AclObject $acl
                 }
-                Set-Acl -Path $protectedFile -AclObject $acl
+                else {
+                    [System.IO.File]::SetUnixFileMode($protectedFile, [System.IO.UnixFileMode]'UserRead, UserWrite')
+                }
                 Remove-Item $protectedFile -Force -ErrorAction SilentlyContinue
             }
         }

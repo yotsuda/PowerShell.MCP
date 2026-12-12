@@ -5,7 +5,7 @@
 
 Describe "Blank Line Separation Between Context and Summary" {
     BeforeAll {
-        $script:testDir = Join-Path $env:TEMP "BlankLineSeparationTests_$(Get-Random)"
+        $script:testDir = Join-Path ([System.IO.Path]::GetTempPath()) "BlankLineSeparationTests_$(Get-Random)"
         New-Item -ItemType Directory -Path $script:testDir -Force | Out-Null
     }
 

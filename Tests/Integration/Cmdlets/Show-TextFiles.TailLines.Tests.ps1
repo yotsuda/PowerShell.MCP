@@ -1,6 +1,6 @@
 Describe "Show-TextFiles Tail Lines Feature" {
     BeforeAll {
-        $script:testDir = Join-Path $env:TEMP "ShowTextFile_TailTest_$(Get-Random)"
+        $script:testDir = Join-Path ([System.IO.Path]::GetTempPath()) "ShowTextFile_TailTest_$(Get-Random)"
         New-Item -ItemType Directory -Path $script:testDir -Force | Out-Null
     }
 

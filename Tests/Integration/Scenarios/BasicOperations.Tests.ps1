@@ -6,7 +6,7 @@
 Describe "All Text File Cmdlets Integration Tests" {
     BeforeAll {
         # Create a temporary directory and file for testing
-        $script:testDir = Join-Path $env:TEMP "PowerShellMCP_Tests_$(Get-Random)"
+        $script:testDir = Join-Path ([System.IO.Path]::GetTempPath()) "PowerShellMCP_Tests_$(Get-Random)"
         New-Item -ItemType Directory -Path $script:testDir -Force | Out-Null
         
         $script:testFile = Join-Path $script:testDir "test.txt"

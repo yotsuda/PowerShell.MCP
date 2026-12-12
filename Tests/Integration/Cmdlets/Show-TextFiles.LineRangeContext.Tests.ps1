@@ -3,7 +3,7 @@
 
 Describe "Show-TextFiles LineRange Context Display" {
     BeforeAll {
-        $script:testFile = Join-Path $env:TEMP "test_linerange_context.txt"
+        $script:testFile = Join-Path ([System.IO.Path]::GetTempPath()) "test_linerange_context.txt"
         $content = @(
             "Line 1 no match"
             "Line 2 no match"

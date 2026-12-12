@@ -3,8 +3,9 @@
 # @{ command = ... } over the whole entry, which dropped the "args" and "env"
 # the user had configured on it (proxy flags, POWERSHELL_MCP_TIMEOUT_CEILING).
 #
-# %APPDATA% and %LOCALAPPDATA% are redirected to a temp directory for the
-# duration, so these never read or write the real Claude Desktop config.
+# Get-ClaudeDesktopConfigPath is a stand-in that returns a file in a temp
+# directory, so these never read or write the real Claude Desktop config on
+# any OS. Where the real one looks is tested in the last Describe.
 
 Describe "Add-ClaudeDesktopEntry" {
     BeforeAll {
@@ -32,18 +33,10 @@ Describe "Add-ClaudeDesktopEntry" {
         }, $true) | Select-Object -First 1
         if (-not $helperAst) { throw 'Set-ProxyArgument was not found in the module.' }
 
-        # The module-private helper that finds the config file.
-        $pathAst = $moduleAst.FindAll({
-            param($node)
-            $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
-            $node.Name -eq 'Get-ClaudeDesktopConfigPath'
-        }, $true) | Select-Object -First 1
-        if (-not $pathAst) { throw 'Get-ClaudeDesktopConfigPath was not found in the module.' }
-
         . ([scriptblock]::Create($functionAst.Extent.Text))
         . ([scriptblock]::Create($helperAst.Extent.Text))
-        . ([scriptblock]::Create($pathAst.Extent.Text))
         function Get-MCPProxyPath { 'C:\NEW\PowerShell.MCP.Proxy.exe' }
+        function Get-ClaudeDesktopConfigPath { $global:FoundDesktopConfigPath }
 
         # Helpers are defined here in BeforeAll. One defined in the Describe body
         # is created at discovery time and is gone by the time an It runs, and a
@@ -58,34 +51,21 @@ Describe "Add-ClaudeDesktopEntry" {
         function Get-Config {
             Get-Content -LiteralPath $global:DesktopConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json -AsHashtable
         }
-
-        $script:RealAppData = $env:APPDATA
-        $script:RealLocalAppData = $env:LOCALAPPDATA
     }
 
     AfterAll {
-        $env:APPDATA = $script:RealAppData
-        $env:LOCALAPPDATA = $script:RealLocalAppData
-
-        Remove-Variable -Name DesktopConfigPath -Scope Global -ErrorAction SilentlyContinue
+        Remove-Variable -Name DesktopConfigPath, FoundDesktopConfigPath -Scope Global -ErrorAction SilentlyContinue
     }
 
     BeforeEach {
         $script:sandbox = Join-Path ([System.IO.Path]::GetTempPath()) "mcp-desktop-$(Get-Random)"
         New-Item -ItemType Directory -Path $script:sandbox | Out-Null
-
-        # Both are redirected: the Windows branch prefers an MSIX install under
-        # LOCALAPPDATA\Packages\Claude_*, and a developer with the Store build
-        # would otherwise have the test write to their real config.
-        $env:APPDATA = $script:sandbox
-        $env:LOCALAPPDATA = $script:sandbox
-
-        $global:DesktopConfigPath = Join-Path $script:sandbox 'Claude' 'claude_desktop_config.json'
+        # The file Get-ClaudeDesktopConfigPath finds, and the one the test reads.
+        $global:FoundDesktopConfigPath = Join-Path $script:sandbox 'Claude' 'claude_desktop_config.json'
+        $global:DesktopConfigPath = $global:FoundDesktopConfigPath
     }
 
     AfterEach {
-        $env:APPDATA = $script:RealAppData
-        $env:LOCALAPPDATA = $script:RealLocalAppData
         Remove-Item -LiteralPath $script:sandbox -Recurse -Force -ErrorAction SilentlyContinue
     }
 
@@ -377,7 +357,7 @@ Describe "Add-ClaudeDesktopEntry" {
             Add-ClaudeDesktopEntry -ConfigPath $global:DesktopConfigPath 6>$null
 
             (Get-Config).mcpServers.pwsh.command | Should -BeExactly 'C:\NEW\PowerShell.MCP.Proxy.exe'
-            Test-Path (Join-Path $script:sandbox 'Claude' 'claude_desktop_config.json') | Should -BeFalse
+            Test-Path $global:FoundDesktopConfigPath | Should -BeFalse
         }
     }
 }

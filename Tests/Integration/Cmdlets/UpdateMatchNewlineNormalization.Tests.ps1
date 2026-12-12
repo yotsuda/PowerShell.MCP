@@ -1,6 +1,6 @@
 Describe "Update-MatchInFile Newline Normalization" {
     BeforeAll {
-        $script:testDir = Join-Path $env:TEMP "PSMCPTests_NewlineNorm_$([System.Random]::new().Next())"
+        $script:testDir = Join-Path ([System.IO.Path]::GetTempPath()) "PSMCPTests_NewlineNorm_$([System.Random]::new().Next())"
         New-Item -ItemType Directory -Path $script:testDir -Force | Out-Null
     }
 

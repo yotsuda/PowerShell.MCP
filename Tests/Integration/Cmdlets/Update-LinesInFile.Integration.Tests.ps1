@@ -201,10 +201,10 @@ Describe "Update-LinesInFile Integration Tests" {
         It "displays the correct line count when replacing a line range with -LineRange 1,-1" {
             $output = Update-LinesInFile -Path $script:testFile -LineRange 1,-1 -Content "A","B","C"
 
-            # Confirm the message is in the "Replaced X line(s)" format and shows the correct line count
+            # The count is the file's 5 lines, not one worked out from -1 (e.g. int.MaxValue).
+            # (Not "no 4-digit number anywhere": the macOS temp path has one.)
             $message = $output | Out-String
-            $message | Should -Match "Replaced \d+ line\(s\) with \d+ line\(s\)"
-            $message | Should -Not -Match "\d{4,}"  # Must not contain a number with 4 or more digits (e.g. int.MaxValue)
+            $message | Should -Match "Replaced 5 line\(s\) with 3 line\(s\)"
         }
 
         It "displays the conventional message for a normal LineRange" {

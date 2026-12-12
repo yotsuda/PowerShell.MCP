@@ -6,7 +6,7 @@
 Describe "Update-MatchInFile Trailing Newline Preservation" {
     BeforeAll {
         # Temporary directory for tests
-        $script:testDir = Join-Path $env:TEMP "UpdateMatchTrailingNewlineTests_$(Get-Random)"
+        $script:testDir = Join-Path ([System.IO.Path]::GetTempPath()) "UpdateMatchTrailingNewlineTests_$(Get-Random)"
         New-Item -ItemType Directory -Path $script:testDir -Force | Out-Null
     }
 

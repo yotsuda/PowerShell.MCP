@@ -6,7 +6,7 @@
 Describe "Context Display Feature Tests" {
     BeforeAll {
         # Temporary directory for tests
-        $script:testDir = Join-Path $env:TEMP "ContextDisplayTests_$(Get-Random)"
+        $script:testDir = Join-Path ([System.IO.Path]::GetTempPath()) "ContextDisplayTests_$(Get-Random)"
         New-Item -ItemType Directory -Path $script:testDir -Force | Out-Null
     }
 

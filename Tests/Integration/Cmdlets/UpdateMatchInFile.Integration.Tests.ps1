@@ -137,8 +137,9 @@ Describe "Update-MatchInFile Integration Tests" {
 
             # Assert
             $result = Get-Content -Path $script:testFile -Raw
-            # DEBUG is deleted, leaving an empty line. On Windows this becomes CRLF
-            $result | Should -BeExactly "Line1`r`n`r`nLine2`r`n"
+            # DEBUG is deleted, leaving an empty line; Set-Content wrote the OS newline
+            $nl = [Environment]::NewLine
+            $result | Should -BeExactly "Line1$nl${nl}Line2$nl"
         }
 
         It "when there is no trailing newline, it stays without a newline after deletion" {

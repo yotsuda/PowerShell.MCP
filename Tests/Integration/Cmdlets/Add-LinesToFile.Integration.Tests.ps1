@@ -64,7 +64,7 @@ Describe "Add-LinesToFile Integration Tests" {
 
     Context "Creating a new file" {
         It "can write to a nonexistent file" {
-            $newFile = Join-Path $env:TEMP "test_new_file_$(Get-Random).txt"
+            $newFile = Join-Path ([System.IO.Path]::GetTempPath()) "test_new_file_$(Get-Random).txt"
             try {
                 Add-LinesToFile -Path $newFile -Content "New content"
                 Test-Path $newFile | Should -Be $true
@@ -235,7 +235,7 @@ Describe "Add-LinesToFile Integration Tests" {
         }
 
         It "H20. can write to a nonexistent file (new creation)" {
-            $newFile = Join-Path $env:TEMP "NewFile_$(Get-Random).txt"
+            $newFile = Join-Path ([System.IO.Path]::GetTempPath()) "NewFile_$(Get-Random).txt"
             
             try {
                 Add-LinesToFile -Path $newFile -Content "New content"

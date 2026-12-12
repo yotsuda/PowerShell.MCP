@@ -5,7 +5,7 @@
 
 Describe "Context Display Edge Case Tests" {
     BeforeAll {
-        $script:testDir = Join-Path $env:TEMP "ContextEdgeCaseTests_$(Get-Random)"
+        $script:testDir = Join-Path ([System.IO.Path]::GetTempPath()) "ContextEdgeCaseTests_$(Get-Random)"
         New-Item -ItemType Directory -Path $script:testDir -Force | Out-Null
     }
 

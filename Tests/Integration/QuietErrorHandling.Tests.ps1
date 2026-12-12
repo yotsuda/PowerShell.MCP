@@ -7,7 +7,8 @@ BeforeAll {
 Describe "File operation error validation" {
     Context "File operation error validation" {
         It "Errors on a nonexistent file" {
-            { Show-TextFiles -Path "C:\NonExistent\file.txt" -ErrorAction Stop } | Should -Throw -ExpectedMessage "*File not found*"
+            $missing = Join-Path ([System.IO.Path]::GetTempPath()) "NonExistent_$(Get-Random)" 'file.txt'
+            { Show-TextFiles -Path $missing -ErrorAction Stop } | Should -Throw -ExpectedMessage "*File not found*"
         }
 
         It "Errors on an invalid path" {

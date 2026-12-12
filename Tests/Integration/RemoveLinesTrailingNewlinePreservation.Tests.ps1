@@ -6,7 +6,7 @@
 Describe "Remove-LinesFromFile Trailing Newline Preservation" {
     BeforeAll {
         # Temporary directory for tests
-        $script:testDir = Join-Path $env:TEMP "RemoveLinesTrailingNewlineTests_$(Get-Random)"
+        $script:testDir = Join-Path ([System.IO.Path]::GetTempPath()) "RemoveLinesTrailingNewlineTests_$(Get-Random)"
         New-Item -ItemType Directory -Path $script:testDir -Force | Out-Null
     }
 
