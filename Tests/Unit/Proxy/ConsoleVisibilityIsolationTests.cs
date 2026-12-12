@@ -109,7 +109,13 @@ public class ConsoleVisibilityIsolationTests
         // A console owned by another AI must not be claimable by anyone — the
         // unowned scan only yields 2-segment names.
         var owned = ConsoleSessionManager.GetPipeNameForPids(ProxyA, AgentX, 55);
-        var unowned = $"{ConsoleSessionManager.DefaultPipeName}.770055"; // 2-segment, user-started
+        // 2-segment, user-started. Named after a live process (this one): on
+        // Linux/macOS a discovery running in another test at the same time can
+        // take a pipe that does not answer for a closed console and delete its
+        // socket when that PID is not running (ClearDeadPipe ->
+        // RemoveStaleSocket). The unowned set once came back empty on
+        // ubuntu-latest, likely so.
+        var unowned = $"{ConsoleSessionManager.DefaultPipeName}.{Environment.ProcessId}";
 
         using var o = new FakeConsolePipe(owned);
         using var u = new FakeConsolePipe(unowned);
