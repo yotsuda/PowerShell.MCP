@@ -140,6 +140,14 @@ public class ConsoleSessionManager
     private const string SubAgentIdPrefix = "sa-";
 
     /// <summary>
+    /// Prefix for the IDs allocated under --require-agent-id. Each stands for a
+    /// conversation of the client, which the user comes back to, not for a
+    /// sub-agent that finishes and is gone; the console reads the prefix to keep
+    /// a conversation's last console open (ConsoleLiveness in the module).
+    /// </summary>
+    internal const string ConversationIdPrefix = "cv-";
+
+    /// <summary>
     /// File path for shared memory backing (cross-platform)
     /// </summary>
     private static readonly string SharedMemoryFile = Path.Combine(Path.GetTempPath(), "PowerShell.MCP.AllocatedConsoleCategories.dat");
@@ -880,16 +888,18 @@ public class ConsoleSessionManager
     }
 
     /// <summary>
-    /// Allocates a unique agent ID for a sub-agent (format: "sa-xxxxxxxx").
+    /// Allocates a unique agent ID for a sub-agent (format: "sa-xxxxxxxx"), or
+    /// under --require-agent-id for a conversation ("cv-xxxxxxxx").
     /// </summary>
-    public string AllocateSubAgentId()
+    public string AllocateSubAgentId(bool forConversation = false)
     {
+        var prefix = forConversation ? ConversationIdPrefix : SubAgentIdPrefix;
         lock (_lock)
         {
             string id;
             do
             {
-                id = SubAgentIdPrefix + Guid.NewGuid().ToString("N")[..8];
+                id = prefix + Guid.NewGuid().ToString("N")[..8];
             } while (!_allocatedSubAgentIds.Add(id)); // Ensure uniqueness
 
             Console.Error.WriteLine($"[INFO] ConsoleSessionManager: Allocated sub-agent ID '{id}'");

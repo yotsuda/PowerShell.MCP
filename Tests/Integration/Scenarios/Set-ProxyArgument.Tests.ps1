@@ -90,6 +90,8 @@ Describe "Proxy flags: the cmdlets and the proxy agree" {
         }
         $script:noProfileFlag = if ($programSource -match 'SuppressProfileOnInteractive\s*=[^;]*?"(--[^"]+)"') { $Matches[1] }
         $script:requireAgentIdFlag = if ($programSource -match 'ConsoleSessionManager\.RequireAgentId\s*=[^;]*?"(--[^"]+)"') { $Matches[1] }
+        # The flag that turns it off again, in the same statement after a "!".
+        $script:sharedConsolesFlag = if ($programSource -match 'ConsoleSessionManager\.RequireAgentId\s*=[^;]*?!\s*Array\.Exists\([^;]*?"(--[^"]+)"') { $Matches[1] }
 
         function Get-ValidateSet([string]$Function, [string]$Parameter) {
             $param = (Get-ModuleFunctionAst $Function).Body.ParamBlock.Parameters |
@@ -106,11 +108,17 @@ Describe "Proxy flags: the cmdlets and the proxy agree" {
         $script:consoleLaunchModes | Should -Not -BeNullOrEmpty
         $script:noProfileFlag | Should -Not -BeNullOrEmpty
         $script:requireAgentIdFlag | Should -Not -BeNullOrEmpty
+        $script:sharedConsolesFlag | Should -Not -BeNullOrEmpty
     }
 
     It "writes the --require-agent-id the proxy reads" {
         Get-ProxyArgument -Arguments @() -BoundParameters @{ RequireAgentId = $true } |
             Should -Be @($script:requireAgentIdFlag)
+    }
+
+    It "writes, for -RequireAgentId:`$false, the --shared-consoles the proxy reads" {
+        Get-ProxyArgument -Arguments @($script:requireAgentIdFlag) -BoundParameters @{ RequireAgentId = $false } |
+            Should -Be @($script:sharedConsolesFlag)
     }
 
     It "writes the --console-launch the proxy reads" {

@@ -45,6 +45,24 @@ public class AgentIdRequirementTests
         Assert.Null(error);
         Assert.True(allocated);
         Assert.True(ConsoleSessionManager.Instance.IsValidAgentId(id));
+        // A conversation's id, so its console keeps its last console when idle.
+        Assert.StartsWith(ConsoleSessionManager.ConversationIdPrefix, id);
+    }
+
+    [Fact]
+    public void ResolveAgentId_NotRequired_AllocatesASubAgentId()
+    {
+        var (id, allocated, _) = PowerShellTools.ResolveAgentId(true, null, requireAgentId: false);
+
+        Assert.True(allocated);
+        Assert.StartsWith("sa-", id);
+    }
+
+    [Fact]
+    public void ConversationIdPrefix_IsTheOneTheConsoleReads()
+    {
+        // The proxy writes it, the module's ConsoleLiveness reads it.
+        Assert.Equal(PowerShell.MCP.Services.ConsoleLiveness.ConversationIdPrefix, ConsoleSessionManager.ConversationIdPrefix);
     }
 
     [Fact]

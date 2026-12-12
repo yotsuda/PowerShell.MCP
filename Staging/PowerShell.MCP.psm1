@@ -64,8 +64,8 @@ if (-not $IsWindows) {
 # already has. A parameter that was not given leaves its
 # flag as it is, so a re-registration after an update keeps what the user set
 # earlier. -ConsoleLaunch Auto removes the option (auto is the default), and
-# -NoProfile:$false and -RequireAgentId:$false remove their flags. Other
-# arguments are kept in order.
+# -NoProfile:$false removes its flag, and -RequireAgentId:$false replaces
+# --require-agent-id with --shared-consoles. Other arguments are kept in order.
 # Module-private; the tests dot-source it alongside the cmdlets.
 function Set-ProxyArgument {
     param(
@@ -102,10 +102,13 @@ function Set-ProxyArgument {
         elseif (-not $BoundParameters['NoProfile']) { [void]$result.RemoveAll({ param($a) $a -eq '--no-profile' }) }
     }
 
+    # One of the two is always written: -RequireAgentId:$false writes
+    # --shared-consoles rather than just removing --require-agent-id, so that
+    # an entry with neither is one whose user never chose, and gets the default.
     if ($BoundParameters.Keys -contains 'RequireAgentId') {
-        $present = $result -contains '--require-agent-id'
-        if ($BoundParameters['RequireAgentId'] -and -not $present) { $result.Add('--require-agent-id') }
-        elseif (-not $BoundParameters['RequireAgentId']) { [void]$result.RemoveAll({ param($a) $a -eq '--require-agent-id' }) }
+        $want, $drop = if ($BoundParameters['RequireAgentId']) { '--require-agent-id', '--shared-consoles' } else { '--shared-consoles', '--require-agent-id' }
+        [void]$result.RemoveAll({ param($a) $a -eq $drop }.GetNewClosure())
+        if ($result -notcontains $want) { $result.Add($want) }
     }
 
     # The comma keeps a one-element or empty list an array for the caller.
@@ -233,9 +236,12 @@ function Add-ClaudeDesktopEntry {
 
     # Claude Desktop serves all its conversations from one proxy, and its calls
     # do not say which conversation they come from: without --require-agent-id
-    # every conversation shares the same consoles. A new entry gets the flag;
-    # an entry already there keeps what it has (see the hint at the end).
-    if ($action -eq 'Added' -and -not $flags.ContainsKey('RequireAgentId')) { $flags['RequireAgentId'] = $true }
+    # every conversation shares the same consoles. An entry whose user has not
+    # chosen (neither that flag nor --shared-consoles) gets it, a new one and
+    # one from an earlier version alike; a choice made is kept.
+    $chosen = @($entry['args']) | Where-Object { $_ -in '--require-agent-id', '--shared-consoles' }
+    $defaulted = -not $flags.ContainsKey('RequireAgentId') -and -not $chosen
+    if ($defaulted) { $flags['RequireAgentId'] = $true }
 
     $entry['command'] = $command
     if ($flags.ContainsKey('ConsoleLaunch') -or $flags.ContainsKey('NoProfile') -or $flags.ContainsKey('RequireAgentId')) {
@@ -270,9 +276,10 @@ function Add-ClaudeDesktopEntry {
         $pairs = foreach ($key in $entry['env'].Keys) { "$key=$($entry['env'][$key])" }
         Write-Host "  env: $($pairs -join ', ')" -ForegroundColor Gray
     }
-    if (-not $flags.ContainsKey('RequireAgentId') -and @($entry['args']) -notcontains '--require-agent-id') {
-        Write-Host "  All Claude Desktop conversations share these consoles. To give each conversation its own (experimental):" -ForegroundColor Gray
-        Write-Host "    Add-PwshMcp ClaudeDesktop -RequireAgentId" -ForegroundColor Gray
+    if ($defaulted -and $action -eq 'Updated') {
+        # The one change the user did not ask for: say what it is and how to undo it.
+        Write-Host "  Each conversation now gets its own consoles. To share them between conversations as before:" -ForegroundColor Gray
+        Write-Host "    Add-PwshMcp ClaudeDesktop -RequireAgentId:`$false" -ForegroundColor Gray
     }
 
     # Both paths need the restart: an updated entry is the case where the point
@@ -915,12 +922,11 @@ function Add-OpenCodeEntry {
     then the one the app reads), and %APPDATA%\Claude\ otherwise.
 
     Claude Desktop serves all its conversations from one proxy, and its calls
-    do not say which conversation they come from, so by default every
-    conversation uses the same consoles. A new entry therefore gets the
-    proxy's --require-agent-id option (experimental), which gives each
-    conversation consoles of its own; an entry already there keeps what it
-    has, and the cmdlet says how to add the option when it is missing. See
-    -RequireAgentId.
+    do not say which conversation they come from. The entry therefore gets
+    the proxy's --require-agent-id option, which gives each conversation
+    consoles of its own: a new entry, and one from a version before 1.18.0,
+    alike. A user who chose to share consoles has --shared-consoles instead,
+    and keeps it. See -RequireAgentId.
 
     OpenCode
 
@@ -988,14 +994,16 @@ function Add-OpenCodeEntry {
     has.
 
 .PARAMETER RequireAgentId
-    ClaudeDesktop only. Adds the proxy's --require-agent-id option
-    (experimental): a console tool call without an agent_id is refused, and
-    the AI is told to call start_console with is_subagent=true first in each
-    conversation, so each conversation gets consoles of its own. For now a
-    conversation's last console still closes after 10 idle minutes, as a
-    sub-agent's does, and the next call opens a new one.
-    -RequireAgentId:$false removes it. Not given, a new entry gets it and an
-    entry already there keeps what it has.
+    ClaudeDesktop only. Writes the proxy's --require-agent-id option: a
+    console tool call without an agent_id is refused, and the AI is told to
+    call start_console with is_subagent=true first in each conversation, so
+    each conversation gets consoles of its own. A conversation's last console
+    stays open when idle while it is among the three most recently used.
+    Remote consoles are still shared by every conversation.
+    -RequireAgentId:$false writes --shared-consoles instead: every
+    conversation uses the same consoles, as before 1.18.0. Not given, the
+    entry keeps the choice it has, and one with neither gets
+    --require-agent-id.
 
 .PARAMETER ConfigPath
     The config file to edit instead of the one the cmdlet finds, for one
@@ -1028,10 +1036,10 @@ function Add-OpenCodeEntry {
     keyboard focus. Later runs keep the option.
 
 .EXAMPLE
-    Add-PwshMcp ClaudeDesktop -RequireAgentId
+    Add-PwshMcp ClaudeDesktop -RequireAgentId:$false
 
-    Gives each Claude Desktop conversation consoles of its own, on an entry
-    added before the option existed.
+    Has every Claude Desktop conversation share the same consoles, as before
+    1.18.0. Later runs keep the choice.
 
 .EXAMPLE
     Add-PwshMcp OpenCode -ConfigPath .\opencode.json

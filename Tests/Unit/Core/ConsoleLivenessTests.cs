@@ -59,15 +59,30 @@ public class ConsoleLivenessTests : IDisposable
     // The main agent is "default" — the id the proxy gives the session's own
     // consoles — so these tests exercise the keeper election; OwnAsSubAgent below
     // covers the sub-agent path, which has no keeper.
+    private int _proxyPid;
+
     private void Own(string agentId = "default")
     {
-        int proxyPid = 1_000_000_000 + Math.Abs(Guid.NewGuid().GetHashCode() % 100_000_000);
-        ConsoleLiveness.SetOwned(proxyPid, agentId);
-        _groupDir = ConsoleLiveness.GroupDirForTests(proxyPid, agentId);
+        _proxyPid = 1_000_000_000 + Math.Abs(Guid.NewGuid().GetHashCode() % 100_000_000);
+        ConsoleLiveness.SetOwned(_proxyPid, agentId);
+        _groupDir = ConsoleLiveness.GroupDirForTests(_proxyPid, agentId);
     }
 
     // Same shape as the ids ConsoleSessionManager.AllocateSubAgentId hands out.
     private void OwnAsSubAgent() => Own("sa-" + Guid.NewGuid().ToString("N")[..8]);
+
+    // The ids it hands out under --require-agent-id, one per conversation.
+    private static string ConversationId() => ConsoleLiveness.ConversationIdPrefix + Guid.NewGuid().ToString("N")[..8];
+
+    // Plants another conversation of the given proxy whose console is live and was
+    // used at the given time.
+    private void PlantConversation(int proxyPid, long ticks)
+    {
+        _sleeper ??= StartSleeper();
+        var dir = ConsoleLiveness.GroupDirForTests(proxyPid, ConversationId());
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, _sleeper.Id.ToString()), ticks.ToString());
+    }
 
     // Plants a sibling marker that is strictly newer than our last activity and
     // owned by a genuinely-live process, so IsKeeper elects the sibling and this
@@ -509,6 +524,65 @@ public class ConsoleLivenessTests : IDisposable
         Assert.Equal(ReapAction.None, ConsoleLiveness.EvaluateReap(Warn, Grace, true, true));
         Advance(2);
         Assert.Equal(ReapAction.Warn, ConsoleLiveness.EvaluateReap(Warn, Grace, true, true));
+    }
+
+    // ── A conversation's consoles (--require-agent-id) ───────────────────────
+
+    [Fact]
+    public void Reap_Conversation_LoneConsoleIsKept()
+    {
+        // The user comes back to a conversation: unlike a sub-agent's, its last
+        // console stays, with its variables and location.
+        Own(ConversationId());
+        Advance(Warn + Grace + 100);
+        Assert.Equal(ReapAction.None, ConsoleLiveness.EvaluateReap(Warn, Grace, true, true));
+    }
+
+    [Fact]
+    public void Reap_Conversation_StaleSiblingStillReaps()
+    {
+        // Only its most recently used console is kept, as for the main agent.
+        Own(ConversationId());
+        MakeReapableByNewerSibling();
+        Advance(Warn + 5);
+        Assert.Equal(ReapAction.Warn, ConsoleLiveness.EvaluateReap(Warn, Grace, true, true));
+    }
+
+    [Fact]
+    public void Reap_Conversation_KeptWhileAmongTheMostRecent()
+    {
+        Own(ConversationId());
+        for (int i = 0; i < ConsoleLiveness.KeptConversations - 1; i++)
+            PlantConversation(_proxyPid, _now.Ticks + TimeSpan.TicksPerSecond);
+        Advance(Warn + Grace + 100);
+        Assert.Equal(ReapAction.None, ConsoleLiveness.EvaluateReap(Warn, Grace, true, true));
+    }
+
+    [Fact]
+    public void Reap_Conversation_OlderThanTheKeptOnesCloses()
+    {
+        // Nothing says when a conversation is over: once enough others have been
+        // used since, its console closes when idle, as a sub-agent's does.
+        Own(ConversationId());
+        for (int i = 0; i < ConsoleLiveness.KeptConversations; i++)
+            PlantConversation(_proxyPid, _now.Ticks + TimeSpan.TicksPerSecond);
+        Advance(Warn + 5);
+        Assert.Equal(ReapAction.Warn, ConsoleLiveness.EvaluateReap(Warn, Grace, true, true));
+        Advance(Grace + 1);
+        Assert.Equal(ReapAction.Close, ConsoleLiveness.EvaluateReap(Warn, Grace, true, true));
+    }
+
+    [Fact]
+    public void Reap_Conversation_OlderConversationsAndOtherProxiesDoNotCount()
+    {
+        Own(ConversationId());
+        for (int i = 0; i < ConsoleLiveness.KeptConversations; i++)
+        {
+            PlantConversation(_proxyPid, _now.Ticks - TimeSpan.TicksPerSecond);     // used before this one
+            PlantConversation(_proxyPid + 1, _now.Ticks + TimeSpan.TicksPerSecond); // another Claude Desktop
+        }
+        Advance(Warn + Grace + 100);
+        Assert.Equal(ReapAction.None, ConsoleLiveness.EvaluateReap(Warn, Grace, true, true));
     }
 
     [Fact]

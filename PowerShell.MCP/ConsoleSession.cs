@@ -19,7 +19,7 @@ namespace PowerShell.MCP
         /// <summary>PID of the owning proxy, one per AI session; empty while unowned.</summary>
         public int? ProxyPid { get; set; }
 
-        /// <summary>Agent of that session: "default" for the main agent, "sa-..." for a sub-agent.</summary>
+        /// <summary>Agent of that session: "default" for the main agent, "sa-..." for a sub-agent, "cv-..." for a conversation under the proxy's --require-agent-id.</summary>
         public string? AgentId { get; set; }
 
         /// <summary>PID of the console (pwsh) process.</summary>

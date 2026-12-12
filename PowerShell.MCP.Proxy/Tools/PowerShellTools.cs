@@ -192,8 +192,9 @@ public class PowerShellTools
 
         if (isSubAgent)
         {
-            // Allocate new agent ID
-            var newId = ConsoleSessionManager.Instance.AllocateSubAgentId();
+            // Allocate new agent ID: under --require-agent-id it stands for a
+            // conversation, whose last console is kept (see ConversationIdPrefix).
+            var newId = ConsoleSessionManager.Instance.AllocateSubAgentId(forConversation: requireAgentId);
             return (newId, true, null);
         }
 

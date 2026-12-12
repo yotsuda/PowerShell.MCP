@@ -35,6 +35,15 @@ public enum ReapAction { None, Warn, Close }
 /// the threshold, it warns and closes like any stale sibling. A sub-agent
 /// that does come back simply gets a fresh console from the proxy.</para>
 ///
+/// <para>A conversation's consoles (a "cv-" agent, allocated under the proxy's
+/// --require-agent-id for a client such as Claude Desktop that serves several
+/// conversations from one proxy) are kept like the main agent's: the user comes
+/// back to a conversation, and expects its variables and location still there.
+/// Nothing says when a conversation is over, though, so only the
+/// <see cref="KeptConversations"/> most recently used conversations of a proxy
+/// keep their keeper; an older one's console closes when idle, as a sub-agent's
+/// does.</para>
+///
 /// <para>The marker directory is resolved under the per-user
 /// <see cref="Environment.SpecialFolder.LocalApplicationData"/> (writable
 /// without admin on every OS), NOT the system temp dir or the current
@@ -359,9 +368,12 @@ public static class ConsoleLiveness
         // console (or the only one, or any console when the marker dir can't be
         // read) is the keeper and never reaps. A sub-agent's console is exempt
         // from nothing: its group would otherwise keep one window alive per
-        // sub-agent, long after the sub-agent itself is gone. An abandoned console
-        // is not in any group, and its session is gone as well.
-        if (owned && !IsSubAgentOwned() && IsKeeper())
+        // sub-agent, long after the sub-agent itself is gone. A conversation's
+        // keeper is kept while the conversation is among the proxy's most recently
+        // used. An abandoned console is not in any group, and its session is gone
+        // as well.
+        if (owned && !IsSubAgentOwned() && IsKeeper() &&
+            (!IsConversationOwned() || IsRecentConversation()))
         {
             lock (_lock) { _warned = false; }
             return ReapAction.None;
@@ -389,15 +401,89 @@ public static class ConsoleLiveness
 
     /// <summary>
     /// True when the owning agent is a sub-agent rather than the session's main
-    /// agent. The proxy names the main agent "default" (a null / empty id is
-    /// normalized to it on the pipe name and in <see cref="GroupDir"/>) and
-    /// allocates every sub-agent a distinct id, so anything else is a sub-agent.
+    /// agent or a conversation. The proxy names the main agent "default" (a null /
+    /// empty id is normalized to it on the pipe name and in <see cref="GroupDir"/>),
+    /// a conversation "cv-...", and every sub-agent a distinct id of its own.
     /// </summary>
     private static bool IsSubAgentOwned()
     {
         string? agentId;
         lock (_lock) { agentId = _agentId; }
-        return !string.IsNullOrEmpty(agentId) && !string.Equals(agentId, "default", StringComparison.Ordinal);
+        return !string.IsNullOrEmpty(agentId) && !string.Equals(agentId, "default", StringComparison.Ordinal) &&
+               !agentId.StartsWith(ConversationIdPrefix, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Prefix of the agent IDs the proxy allocates under --require-agent-id, one
+    /// per conversation. Mirrored in the proxy's
+    /// <c>ConsoleSessionManager.ConversationIdPrefix</c> — keep in sync.
+    /// </summary>
+    internal const string ConversationIdPrefix = "cv-";
+
+    /// <summary>
+    /// How many of a proxy's conversations keep their last console open when
+    /// idle: the ones used most recently. Bounds the windows left open by
+    /// conversations nobody returns to.
+    /// </summary>
+    internal const int KeptConversations = 3;
+
+    private static bool IsConversationOwned()
+    {
+        string? agentId;
+        lock (_lock) { agentId = _agentId; }
+        return agentId != null && agentId.StartsWith(ConversationIdPrefix, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// True when this console's conversation is among the
+    /// <see cref="KeptConversations"/> most recently used conversations of its
+    /// proxy. Called on the group's keeper, whose own marker is its group's
+    /// newest, so each other conversation counts by its newest live marker.
+    /// Fails toward keeping the console, like <see cref="IsKeeper"/>.
+    /// </summary>
+    private static bool IsRecentConversation()
+    {
+        int proxyPid; string? agentId; long myTicks;
+        lock (_lock)
+        {
+            if (_markerPath == null || _proxyPid == null) return true;
+            proxyPid = _proxyPid.Value;
+            agentId = _agentId;
+            myTicks = _lastActivityTicks;
+        }
+
+        try
+        {
+            var myDir = GroupDir(proxyPid, agentId);
+            int newer = 0;
+            foreach (var dir in Directory.EnumerateDirectories(LiveRoot(), $"{proxyPid}.{ConversationIdPrefix}*"))
+            {
+                if (string.Equals(dir, myDir, StringComparison.OrdinalIgnoreCase)) continue;
+
+                long newest = 0;
+                foreach (var file in Directory.EnumerateFiles(dir))
+                {
+                    if (!int.TryParse(Path.GetFileName(file), out var pid) || !IsProcessAlive(pid)) continue;
+                    try
+                    {
+                        if (long.TryParse(File.ReadAllText(file).Trim(), out var ticks) && ticks > newest) newest = ticks;
+                    }
+                    catch { }
+                }
+
+                // Ties go by directory name, so every conversation agrees.
+                if (newest > myTicks ||
+                    (newest == myTicks && newest != 0 && string.CompareOrdinal(Path.GetFileName(dir), Path.GetFileName(myDir)) > 0))
+                {
+                    newer++;
+                }
+            }
+            return newer < KeptConversations;
+        }
+        catch
+        {
+            return true;
+        }
     }
 
     /// <summary>Deletes this console's own marker — called just before self-close.</summary>
