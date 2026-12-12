@@ -42,9 +42,9 @@ Each maintainer who can publish needs:
 - **PSGallery account** listed as a co-owner of the `PowerShell.MCP` package
   - Request via the [Manage Owners](https://www.powershellgallery.com/packages/PowerShell.MCP/Manage) page
   - Each owner generates their own API key at [PSGallery API Keys](https://www.powershellgallery.com/account/apikeys)
-- **Code signing certificate** (yotsuda's `yotsuda.pfx`) — required, not optional
+- **Code signing certificate** (yotsuda's) — required, not optional
   - Rationale: WDAC / Device Guard environments block unsigned native binaries. See [issue #46](https://github.com/yotsuda/PowerShell.MCP/issues/46).
-  - The PFX and its password are distributed out-of-band and stored as GitHub Actions secrets
+  - The workflow signs through Azure Key Vault (`kv-yotsuda-sign`, certificate `yotsuda`): the key never leaves it, and the runner never holds it (see [GitHub Actions secrets](#github-actions-secrets))
 - Local toolchain:
   - PowerShell 7.4+
   - .NET SDK 8.0 and 9.0 (both — main DLL is net8.0, Proxy is net9.0)
@@ -233,30 +233,23 @@ All signatures include a timestamp from `http://timestamp.digicert.com`. This me
 
 ## GitHub Actions secrets
 
-The `release.yml` workflow requires all three of these. They are set via `gh secret set`.
+The `release` job runs in the environment `release` (Settings → Environments), which only a `v*` tag or `main` (the dry run) may use. Signing logs in to Azure from there by OIDC, as the app `gha-PowerShell.MCP-signing` (Key Vault Certificate User and Key Vault Crypto User on `kv-yotsuda-sign`; its federated credentials name this repository's environment `release`), asks Key Vault to sign, and logs out. No signing key or password is stored on GitHub (until 2026-12-12 a PFX and its password were: `CODE_SIGNING_PFX_BASE64`, `CODE_SIGNING_PFX_PASSWORD`, now deleted).
 
-| Secret | Purpose |
-| --- | --- |
-| `PSGALLERY_API_KEY` | API key with `Push` scope for the `PowerShell.MCP` package |
-| `CODE_SIGNING_PFX_BASE64` | Base64-encoded `yotsuda.pfx` |
-| `CODE_SIGNING_PFX_PASSWORD` | Password for `yotsuda.pfx` |
+| Where | Name | Purpose |
+| --- | --- | --- |
+| Repository secret | `PSGALLERY_API_KEY` | API key with `Push` scope for the `PowerShell.MCP` package |
+| Environment `release` secret | `AZURE_CLIENT_ID` | The app `gha-PowerShell.MCP-signing` |
+| Environment `release` secret | `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` | Where Key Vault is |
+| Repository variable | `KEY_VAULT_URL` | `https://kv-yotsuda-sign.vault.azure.net` |
+| Repository variable | `SIGNING_CERT_NAME` | `yotsuda` |
 
-Setup commands (run once per fresh repo / rotation):
+The PSGallery key, on rotation:
 
 ```powershell
-# PFX base64 (no password prompt). Point $env:POWERSHELLMCP_PFX_PATH at your
-# local signing cert — its storage location is intentionally kept out of this repo.
-$b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($env:POWERSHELLMCP_PFX_PATH))
-gh secret set CODE_SIGNING_PFX_BASE64 --repo yotsuda/PowerShell.MCP --body $b64
-
-# PFX password (interactive, hidden input from gh)
-gh secret set CODE_SIGNING_PFX_PASSWORD --repo yotsuda/PowerShell.MCP
-
-# PSGallery API key (interactive, hidden input from gh)
-gh secret set PSGALLERY_API_KEY --repo yotsuda/PowerShell.MCP
+gh secret set PSGALLERY_API_KEY --repo yotsuda/PowerShell.MCP   # interactive, hidden input from gh
 ```
 
-If any secret is missing, the workflow's `Guard — Windows binaries must be signed for a tagged release` step throws before publishing.
+If the Azure login or the signing fails, the sign step throws before anything is published, and a signature not by the `yotsuda` certificate (thumbprint `74E5208228DFB12A067747D536BF497B6E98C73C`) is refused.
 
 ---
 
@@ -264,12 +257,11 @@ If any secret is missing, the workflow's `Guard — Windows binaries must be sig
 
 The CI gates above are *automated* — they prove correctness but still publish the instant a `v*` tag is pushed. As the install base grows, a recommended extra gate is a **manual approval** so a person confirms intent right before the irreversible PSGallery push. This is a one-time repo-settings change (no workflow rewrite needed):
 
-1. **Settings → Environments → New environment**, name it `release`.
+1. **Settings → Environments → `release`** (it is there: the signing uses it).
 2. Add yourself (and any co-maintainers) under **Required reviewers**.
-3. Move the three release secrets (`PSGALLERY_API_KEY`, `CODE_SIGNING_PFX_BASE64`, `CODE_SIGNING_PFX_PASSWORD`) from repo secrets into the `release` environment's secrets.
-4. In `release.yml`, add `environment: release` to the `release` job.
+3. Move `PSGALLERY_API_KEY` from repo secrets into the `release` environment's secrets.
 
-With this, every tag push runs all the validation gates, then **pauses for a reviewer to approve** before the signing/publish steps can read the environment secrets. Approve from the Actions run page; reject to abort with nothing published. Until this is configured, releases publish automatically once the tag's gates go green.
+With this, every tag push **pauses for a reviewer to approve** before the release job starts (its gates, the signing and the publish all run in that job). Approve from the Actions run page; reject to abort with nothing published. Until this is configured, releases publish automatically once the tag's gates go green.
 
 ---
 

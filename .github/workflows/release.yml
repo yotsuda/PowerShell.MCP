@@ -4,7 +4,7 @@ on:
   push:
     tags:
       - 'v*.*.*'
-  # A dry run: builds, checks, signs (when the secret is there) and stages the
+  # A dry run: builds, checks, signs (from main: the environment `release` allows it) and stages the
   # module exactly as a release does, and uploads it as an artifact. Publishes
   # nothing: the PSGallery and GitHub Release steps run only for a tag.
   workflow_dispatch:
@@ -123,8 +123,10 @@ jobs:
   release:
     needs: proxy
     runs-on: windows-latest
+    environment: release
     permissions:
       contents: write
+      id-token: write   # OIDC for the Azure login (signing)
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
         with:
@@ -318,68 +320,61 @@ jobs:
           Write-Host "=== Staged module contents ==="
           Get-ChildItem $stage -Recurse | Select-Object FullName
 
-      - name: Probe signing secret
-        id: sign_probe
-        shell: pwsh
-        env:
-          PFX_B64: ${{ secrets.CODE_SIGNING_PFX_BASE64 }}
-        run: |
-          $present = -not [string]::IsNullOrEmpty($env:PFX_B64)
-          "present=$($present.ToString().ToLower())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+      - name: Azure OIDC login
+        # The signing key stays in Azure Key Vault (kv-yotsuda-sign, certificate yotsuda): the runner asks it to sign
+        # and never holds the key. (Until 2026-12-12 the PFX and its password were secrets of this repository.)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906   # v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Install AzureSignTool
+        run: dotnet tool install --global AzureSignTool --version 8.0.0
 
       - name: Sign Windows binaries (DLL + Proxy.exe only)
-        if: steps.sign_probe.outputs.present == 'true'
         shell: pwsh
         env:
-          PFX_B64: ${{ secrets.CODE_SIGNING_PFX_BASE64 }}
-          PFX_PW:  ${{ secrets.CODE_SIGNING_PFX_PASSWORD }}
+          KEY_VAULT_URL: ${{ vars.KEY_VAULT_URL }}
+          SIGNING_CERT_NAME: ${{ vars.SIGNING_CERT_NAME }}
+          EXPECTED_THUMBPRINT: '74E5208228DFB12A067747D536BF497B6E98C73C'
         run: |
-          $pfx = Join-Path $env:RUNNER_TEMP 'codesign.pfx'
-          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_B64))
-          $pw = ConvertTo-SecureString $env:PFX_PW -AsPlainText -Force
-          $cert = Get-PfxCertificate -FilePath $pfx -Password $pw
-          # The key is read: the file of it is not left for the steps after this one (the checks, the publish).
-          Remove-Item $pfx -Force
           $stage = '${{ steps.stage.outputs.stage }}'
-
-          # Sign ONLY the native Windows binaries. Script files (psd1 / psm1) are
-          # left unsigned: Install-Module verifies Authenticode on script files and
-          # would reject a self-signed signature on any machine where the cert is
-          # not pre-trusted. Ude.NetStandard.dll is a third-party binary we do not
-          # re-sign. Non-Windows Proxy binaries cannot carry Authenticode signatures.
+          # Only the native Windows binaries: script files (psd1 / psm1 / ps1xml) stay unsigned, as Install-Module
+          # verifies Authenticode on them and would reject a self-signed signature where the certificate is not trusted.
           $files = @(
             "$stage/PowerShell.MCP.dll",
             "$stage/bin/win-x64/PowerShell.MCP.Proxy.exe"
           )
-          Set-AuthenticodeSignature -FilePath $files -Certificate $cert `
-              -HashAlgorithm SHA256 `
-              -TimestampServer http://timestamp.digicert.com `
-              -IncludeChain NotRoot
+          $token = az account get-access-token --resource https://vault.azure.net --query accessToken -o tsv
+          if ([string]::IsNullOrEmpty($token)) { throw 'No Key Vault access token: the Azure login did not take' }
+          foreach ($file in $files) {
+            AzureSignTool sign `
+              --azure-key-vault-url $env:KEY_VAULT_URL `
+              --azure-key-vault-certificate $env:SIGNING_CERT_NAME `
+              --azure-key-vault-accesstoken $token `
+              --file-digest sha256 `
+              --timestamp-rfc3161 'http://timestamp.digicert.com' `
+              --description 'PowerShell.MCP' `
+              --description-url 'https://github.com/yotsuda/PowerShell.MCP' `
+              $file
+            if ($LASTEXITCODE -ne 0) { throw "AzureSignTool did not sign $file" }
+          }
+          # (Done with Azure: no step after this one can sign.)
+          az logout
 
-          # Self-signed certs yield Status=UnknownError on machines where the cert
-          # is not in the trust store (GitHub runners don't trust it). That's
-          # expected — the signature itself is correct, only chain validation needs
-          # the cert installed on the end-user machine. Verify thumbprint matches +
-          # reject tamper / missing.
-          $expected = $cert.Thumbprint
+          # The self-signed root is not trusted on the runner (Status UnknownError): the signer is checked by its
+          # thumbprint, and a signature missing or tampered with is refused.
           $bad = Get-AuthenticodeSignature $files | Where-Object {
-            $_.SignerCertificate.Thumbprint -ne $expected -or
+            $_.SignerCertificate.Thumbprint -ne $env:EXPECTED_THUMBPRINT -or
             $_.Status -notin @('Valid','UnknownError')
           }
           if ($bad) {
             $bad | Format-Table Status, StatusMessage, Path
-            throw 'One or more Windows binary signatures are missing, tampered, or signed by the wrong cert.'
+            throw 'A Windows binary signature is missing, tampered with, or not by the yotsuda certificate.'
           }
 
-      - name: Guard — Windows binaries must be signed for a tagged release
-        if: steps.sign_probe.outputs.present != 'true' && github.ref_type == 'tag'
-        shell: pwsh
-        run: |
-          throw 'CODE_SIGNING_PFX_BASE64 is not configured. Tagged releases must be signed. Add the secret and re-run, or delete the tag.'
-
       - name: Assert signing distribution (only DLL + win-x64 Proxy.exe)
-        # Unsigned only on a dry run without the secret (a tag stops at the guard).
-        if: steps.sign_probe.outputs.present == 'true'
         shell: pwsh
         run: |
           $stage = '${{ steps.stage.outputs.stage }}'
