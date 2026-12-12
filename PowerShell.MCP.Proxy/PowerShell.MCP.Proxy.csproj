@@ -41,6 +41,9 @@
     <PackageReference Include="ModelContextProtocol" Version="1.1.0" />
     <!-- Minimal dependency-injection set -->
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="9.0.9" />
+    <!-- ModelContextProtocol brings 10.0.3, which has two DoS vulnerabilities
+         (CVE-2026-128145, CVE-2026-136570); fixed in 10.0.16. -->
+    <PackageReference Include="System.Text.Json" Version="10.0.16" />
   </ItemGroup>
 
   <!-- Trimming settings (Native AOT trims too): protect required assemblies -->
