@@ -64,7 +64,8 @@ if (-not $IsWindows) {
 # already has. A parameter that was not given leaves its
 # flag as it is, so a re-registration after an update keeps what the user set
 # earlier. -ConsoleLaunch Auto removes the option (auto is the default), and
-# -NoProfile:$false removes --no-profile. Other arguments are kept in order.
+# -NoProfile:$false and -RequireAgentId:$false remove their flags. Other
+# arguments are kept in order.
 # Module-private; the tests dot-source it alongside the cmdlets.
 function Set-ProxyArgument {
     param(
@@ -99,6 +100,12 @@ function Set-ProxyArgument {
         $present = $result -contains '--no-profile'
         if ($BoundParameters['NoProfile'] -and -not $present) { $result.Add('--no-profile') }
         elseif (-not $BoundParameters['NoProfile']) { [void]$result.RemoveAll({ param($a) $a -eq '--no-profile' }) }
+    }
+
+    if ($BoundParameters.Keys -contains 'RequireAgentId') {
+        $present = $result -contains '--require-agent-id'
+        if ($BoundParameters['RequireAgentId'] -and -not $present) { $result.Add('--require-agent-id') }
+        elseif (-not $BoundParameters['RequireAgentId']) { [void]$result.RemoveAll({ param($a) $a -eq '--require-agent-id' }) }
     }
 
     # The comma keeps a one-element or empty list an array for the caller.
@@ -157,12 +164,16 @@ function Add-ClaudeDesktopEntry {
 
         [switch]$NoProfile,
 
+        [switch]$RequireAgentId,
+
         [string]$ConfigPath
     )
 
     $serverName = 'pwsh'
     $legacyName = 'PowerShell'
     $command = Get-MCPProxyPath
+    $flags = @{}
+    foreach ($key in $PSBoundParameters.Keys) { $flags[$key] = $PSBoundParameters[$key] }
 
     $configPath = if ($ConfigPath) {
         $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ConfigPath)
@@ -220,9 +231,15 @@ function Add-ClaudeDesktopEntry {
         $entry = [ordered]@{}
     }
 
+    # Claude Desktop serves all its conversations from one proxy, and its calls
+    # do not say which conversation they come from: without --require-agent-id
+    # every conversation shares the same consoles. A new entry gets the flag;
+    # an entry already there keeps what it has (see the hint at the end).
+    if ($action -eq 'Added' -and -not $flags.ContainsKey('RequireAgentId')) { $flags['RequireAgentId'] = $true }
+
     $entry['command'] = $command
-    if ($PSBoundParameters.ContainsKey('ConsoleLaunch') -or $PSBoundParameters.ContainsKey('NoProfile')) {
-        $proxyArgs = Set-ProxyArgument -Arguments @($entry['args']) -BoundParameters $PSBoundParameters
+    if ($flags.ContainsKey('ConsoleLaunch') -or $flags.ContainsKey('NoProfile') -or $flags.ContainsKey('RequireAgentId')) {
+        $proxyArgs = Set-ProxyArgument -Arguments @($entry['args']) -BoundParameters $flags
         if ($proxyArgs.Count) { $entry['args'] = $proxyArgs } else { $entry.Remove('args') }
     }
     $servers[$serverName] = $entry
@@ -252,6 +269,10 @@ function Add-ClaudeDesktopEntry {
     if ($entry['env']) {
         $pairs = foreach ($key in $entry['env'].Keys) { "$key=$($entry['env'][$key])" }
         Write-Host "  env: $($pairs -join ', ')" -ForegroundColor Gray
+    }
+    if (-not $flags.ContainsKey('RequireAgentId') -and @($entry['args']) -notcontains '--require-agent-id') {
+        Write-Host "  All Claude Desktop conversations share these consoles. To give each conversation its own (experimental):" -ForegroundColor Gray
+        Write-Host "    Add-PwshMcp ClaudeDesktop -RequireAgentId" -ForegroundColor Gray
     }
 
     # Both paths need the restart: an updated entry is the case where the point
@@ -893,6 +914,14 @@ function Add-OpenCodeEntry {
     versions (unless the file is in %APPDATA%\Claude\ and not there, which is
     then the one the app reads), and %APPDATA%\Claude\ otherwise.
 
+    Claude Desktop serves all its conversations from one proxy, and its calls
+    do not say which conversation they come from, so by default every
+    conversation uses the same consoles. A new entry therefore gets the
+    proxy's --require-agent-id option (experimental), which gives each
+    conversation consoles of its own; an entry already there keeps what it
+    has, and the cmdlet says how to add the option when it is missing. See
+    -RequireAgentId.
+
     OpenCode
 
     Adds the server under "mcp" in OpenCode's global config, as a local
@@ -958,6 +987,16 @@ function Add-OpenCodeEntry {
     $PROFILE. -NoProfile:$false removes it. Not given, the entry keeps what it
     has.
 
+.PARAMETER RequireAgentId
+    ClaudeDesktop only. Adds the proxy's --require-agent-id option
+    (experimental): a console tool call without an agent_id is refused, and
+    the AI is told to call start_console with is_subagent=true first in each
+    conversation, so each conversation gets consoles of its own. For now a
+    conversation's last console still closes after 10 idle minutes, as a
+    sub-agent's does, and the next call opens a new one.
+    -RequireAgentId:$false removes it. Not given, a new entry gets it and an
+    entry already there keeps what it has.
+
 .PARAMETER ConfigPath
     The config file to edit instead of the one the cmdlet finds, for one
     client: ClaudeDesktop (a claude_desktop_config.json that Claude Desktop
@@ -989,6 +1028,12 @@ function Add-OpenCodeEntry {
     keyboard focus. Later runs keep the option.
 
 .EXAMPLE
+    Add-PwshMcp ClaudeDesktop -RequireAgentId
+
+    Gives each Claude Desktop conversation consoles of its own, on an entry
+    added before the option existed.
+
+.EXAMPLE
     Add-PwshMcp OpenCode -ConfigPath .\opencode.json
 
     Adds the server for the project in the current directory only.
@@ -1015,6 +1060,8 @@ function Add-PwshMcp {
 
         [switch]$NoProfile,
 
+        [switch]$RequireAgentId,
+
         [string]$ConfigPath
     )
 
@@ -1032,6 +1079,10 @@ function Add-PwshMcp {
         Write-Error "$given is for ClaudeCode and OpenCode: Claude Desktop's chat sessions have no built-in shell tools."
         return
     }
+    if ($PSBoundParameters.ContainsKey('RequireAgentId') -and $clients -notcontains 'ClaudeDesktop') {
+        Write-Error "-RequireAgentId is for ClaudeDesktop, which serves all its conversations from one proxy. Claude Code and OpenCode start a proxy for each session."
+        return
+    }
 
     # Pass on only what was given: a parameter not given leaves the entry's
     # flag as it is, and -NoProfile:$false is passed on as itself.
@@ -1044,12 +1095,14 @@ function Add-PwshMcp {
     if ($KeepBuiltInShellTools) { $shellChoice['KeepBuiltInShellTools'] = $true }
     $file = @{}
     if ($PSBoundParameters.ContainsKey('ConfigPath')) { $file['ConfigPath'] = $ConfigPath }
+    $desktopOnly = @{}
+    if ($PSBoundParameters.ContainsKey('RequireAgentId')) { $desktopOnly['RequireAgentId'] = $RequireAgentId }
 
     foreach ($name in $clients) {
         if ($clients.Count -gt 1) { Write-Host "`n[$name]" -ForegroundColor Cyan }
         switch ($name) {
             'ClaudeCode' { Add-ClaudeCodeEntry @proxyFlags @shellChoice }
-            'ClaudeDesktop' { Add-ClaudeDesktopEntry @proxyFlags @file }
+            'ClaudeDesktop' { Add-ClaudeDesktopEntry @proxyFlags @desktopOnly @file }
             'OpenCode' { Add-OpenCodeEntry @proxyFlags @shellChoice @file }
         }
     }

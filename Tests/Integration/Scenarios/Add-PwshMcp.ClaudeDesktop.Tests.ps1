@@ -143,7 +143,7 @@ Describe "Add-ClaudeDesktopEntry" {
         It "adds --console-launch to a new entry" {
             Add-ClaudeDesktopEntry -ConsoleLaunch Minimized 6>$null
 
-            (Get-Config).mcpServers.pwsh.args | Should -Be @('--console-launch', 'minimized')
+            (Get-Config).mcpServers.pwsh.args | Should -Be @('--console-launch', 'minimized', '--require-agent-id')
         }
 
         It "adds it to an existing entry and keeps the other flags and environment" {
@@ -173,7 +173,7 @@ Describe "Add-ClaudeDesktopEntry" {
         It "-NoProfile adds --no-profile" {
             Add-ClaudeDesktopEntry -NoProfile 6>$null
 
-            (Get-Config).mcpServers.pwsh.args | Should -Be @('--no-profile')
+            (Get-Config).mcpServers.pwsh.args | Should -Be @('--no-profile', '--require-agent-id')
         }
 
         It "replaces a value already set, in either form" {
@@ -210,7 +210,60 @@ Describe "Add-ClaudeDesktopEntry" {
 
             Add-ClaudeDesktopEntry 6>$null
 
-            (Get-Config).mcpServers.pwsh.args | Should -Be @('--console-launch', 'minimized')
+            (Get-Config).mcpServers.pwsh.args | Should -Be @('--console-launch', 'minimized', '--require-agent-id')
+        }
+    }
+
+    # Claude Desktop serves all its conversations from one proxy: a new entry
+    # gets --require-agent-id so each conversation has consoles of its own.
+    Context "--require-agent-id" {
+        It "a new entry gets it" {
+            Add-ClaudeDesktopEntry 6>$null
+
+            (Get-Config).mcpServers.pwsh.args | Should -Be @('--require-agent-id')
+        }
+
+        It "-RequireAgentId:`$false leaves it off a new entry" {
+            $out = Add-ClaudeDesktopEntry -RequireAgentId:$false 6>&1 | Out-String
+
+            (Get-Config).mcpServers.pwsh.ContainsKey('args') | Should -BeFalse
+            $out | Should -Not -Match 'Add-PwshMcp ClaudeDesktop -RequireAgentId'
+        }
+
+        It "an entry already there keeps its args, and the cmdlet says how to add it" {
+            Set-Config @{ mcpServers = @{ pwsh = @{ command = 'C:\OLD\PowerShell.MCP.Proxy.exe'; args = @('--no-profile') } } }
+
+            $out = Add-ClaudeDesktopEntry 6>&1 | Out-String
+
+            (Get-Config).mcpServers.pwsh.args | Should -Be @('--no-profile')
+            $out | Should -Match 'Add-PwshMcp ClaudeDesktop -RequireAgentId'
+        }
+
+        It "-RequireAgentId adds it to an entry already there, once" {
+            Set-Config @{ mcpServers = @{ pwsh = @{ command = 'C:\OLD\PowerShell.MCP.Proxy.exe'; args = @('--no-profile') } } }
+
+            Add-ClaudeDesktopEntry -RequireAgentId 6>$null
+            $out = Add-ClaudeDesktopEntry -RequireAgentId 6>&1 | Out-String
+
+            (Get-Config).mcpServers.pwsh.args | Should -Be @('--no-profile', '--require-agent-id')
+            $out | Should -Not -Match 'Add-PwshMcp ClaudeDesktop -RequireAgentId'
+        }
+
+        It "-RequireAgentId:`$false removes it and keeps the rest" {
+            Set-Config @{ mcpServers = @{ pwsh = @{ command = 'C:\OLD\PowerShell.MCP.Proxy.exe'; args = @('--require-agent-id', '--no-profile') } } }
+
+            Add-ClaudeDesktopEntry -RequireAgentId:$false 6>$null
+
+            (Get-Config).mcpServers.pwsh.args | Should -Be @('--no-profile')
+        }
+
+        It "a plain re-registration keeps it" {
+            Add-ClaudeDesktopEntry 6>$null
+
+            $out = Add-ClaudeDesktopEntry 6>&1 | Out-String
+
+            (Get-Config).mcpServers.pwsh.args | Should -Be @('--require-agent-id')
+            $out | Should -Not -Match 'Add-PwshMcp ClaudeDesktop -RequireAgentId'
         }
     }
 

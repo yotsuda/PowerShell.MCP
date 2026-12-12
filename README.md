@@ -141,7 +141,7 @@ Old versions can be removed with `Uninstall-PSResource PowerShell.MCP -Version <
 |--------|------|--------|
 | `-NoProfile` | `--no-profile` | Start consoles without `$PROFILE`: faster, deterministic. `-NoProfile:$false` removes it. (Headless/CI always uses `-NoProfile`.) |
 | `-ConsoleLaunch <mode>` | `--console-launch <mode>` | Windows only — how new consoles open (below). `-ConsoleLaunch Auto` removes it. |
-| — | `--require-agent-id` | Claude Desktop: separate consoles per conversation, experimental (below). Add it by hand. |
+| `-RequireAgentId` | `--require-agent-id` | Claude Desktop only: separate consoles per conversation, experimental (below). A new Claude Desktop entry gets it; `-RequireAgentId:$false` removes it. |
 
 ```json
 "mcpServers": {
@@ -174,6 +174,8 @@ Set these as user or system environment variables, not in the MCP client's `env`
 ### Separate consoles per conversation in Claude Desktop (`--require-agent-id`, experimental)
 
 Claude Desktop runs one proxy for all its conversations, and its calls do not say which conversation they come from, so by default every conversation uses the same consoles: one conversation's `cd`, variables and running commands are the other's. With `--require-agent-id` in the `pwsh` entry's `args`, a console tool call without an `agent_id` is refused, and the AI is told to call `start_console` with `is_subagent=true` first in each conversation and pass the returned `agent_id` on every call, so each conversation gets consoles of its own. Not needed in Claude Code, which runs a proxy per session.
+
+`Add-PwshMcp ClaudeDesktop` adds it to a new entry. An entry added before keeps what it has, and the cmdlet says how to add it: `Add-PwshMcp ClaudeDesktop -RequireAgentId`.
 
 Experimental, with two limits for now:
 

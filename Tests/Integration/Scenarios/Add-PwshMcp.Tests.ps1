@@ -24,7 +24,7 @@ Describe "Add-PwshMcp" {
 
         $script:calls = [System.Collections.Generic.List[object]]::new()
         function Add-ClaudeCodeEntry { [CmdletBinding()] param([string]$ConsoleLaunch, [switch]$NoProfile, [switch]$DisableBuiltInShellTools, [switch]$KeepBuiltInShellTools) $script:calls.Add([pscustomobject]@{ Client = 'ClaudeCode'; Bound = [hashtable]$PSBoundParameters }) }
-        function Add-ClaudeDesktopEntry { [CmdletBinding()] param([string]$ConsoleLaunch, [switch]$NoProfile, [string]$ConfigPath) $script:calls.Add([pscustomobject]@{ Client = 'ClaudeDesktop'; Bound = [hashtable]$PSBoundParameters }) }
+        function Add-ClaudeDesktopEntry { [CmdletBinding()] param([string]$ConsoleLaunch, [switch]$NoProfile, [switch]$RequireAgentId, [string]$ConfigPath) $script:calls.Add([pscustomobject]@{ Client = 'ClaudeDesktop'; Bound = [hashtable]$PSBoundParameters }) }
         function Add-OpenCodeEntry { [CmdletBinding()] param([string]$ConsoleLaunch, [switch]$NoProfile, [switch]$DisableBuiltInShellTools, [switch]$KeepBuiltInShellTools, [string]$ConfigPath) $script:calls.Add([pscustomobject]@{ Client = 'OpenCode'; Bound = [hashtable]$PSBoundParameters }) }
     }
 
@@ -76,6 +76,23 @@ Describe "Add-PwshMcp" {
         Add-PwshMcp ClaudeDesktop, ClaudeCode -DisableBuiltInShellTools 6>$null
         ($script:calls | Where-Object Client -eq 'ClaudeCode').Bound['DisableBuiltInShellTools'] | Should -BeTrue
         ($script:calls | Where-Object Client -eq 'ClaudeDesktop').Bound.ContainsKey('DisableBuiltInShellTools') | Should -BeFalse
+    }
+
+    It "passes -RequireAgentId and -RequireAgentId:`$false only to Claude Desktop" {
+        Add-PwshMcp ClaudeCode, ClaudeDesktop -RequireAgentId 6>$null
+        ($script:calls | Where-Object Client -eq 'ClaudeDesktop').Bound['RequireAgentId'] | Should -BeTrue
+        ($script:calls | Where-Object Client -eq 'ClaudeCode').Bound.ContainsKey('RequireAgentId') | Should -BeFalse
+
+        $script:calls.Clear()
+        Add-PwshMcp ClaudeDesktop -RequireAgentId:$false 6>$null
+        $script:calls[0].Bound.ContainsKey('RequireAgentId') | Should -BeTrue
+        [bool]$script:calls[0].Bound['RequireAgentId'] | Should -BeFalse
+    }
+
+    It "refuses -RequireAgentId without Claude Desktop, and changes nothing" {
+        Add-PwshMcp ClaudeCode, OpenCode -RequireAgentId -ErrorVariable failed -ErrorAction SilentlyContinue 6>$null
+        $failed | Should -Not -BeNullOrEmpty
+        $script:calls.Count | Should -Be 0
     }
 
     It "does not take -DisableBuiltInShellTools and -KeepBuiltInShellTools together" {
