@@ -53,6 +53,33 @@ Then use the *_remote_* tools; wait_for_completion serves remote consoles too. U
         /// </summary>
         internal const int MaxServerInstructionsBytes = 4096;
 
+        /// <summary>
+        /// Said only under --require-agent-id: what the first refusal would
+        /// otherwise teach the AI, put in its context up front. Placed right
+        /// after the opening line so a client that cuts the text keeps it.
+        /// </summary>
+        internal const string RequireAgentIdInstruction =
+            "This server requires an agent_id (--require-agent-id): in each conversation, call start_console with is_subagent=true first, then pass the returned agent_id to every console tool call (execute_command, wait_for_completion, close_console, ...).";
+
+        /// <summary>
+        /// The paragraph given up under --require-agent-id to make room for
+        /// RequireAgentIdInstruction within MaxServerInstructionsBytes: a tip
+        /// for the user rather than a rule, and said nowhere else.
+        /// </summary>
+        internal const string DroppedUnderRequireAgentId = "After the first connection";
+
+        internal static string BuildServerInstructions(bool requireAgentId)
+        {
+            if (!requireAgentId)
+                return ServerInstructions;
+            var text = ServerInstructions;
+            var start = text.IndexOf(DroppedUnderRequireAgentId, StringComparison.Ordinal);
+            if (start >= 0)
+                text = text.Remove(start, text.IndexOf('\n', start) + 1 - start);
+            var newLine = text.Contains("\r\n") ? "\r\n" : "\n";
+            return text.Insert(text.IndexOf('\n') + 1, RequireAgentIdInstruction + newLine);
+        }
+
         public static async Task Main(string[] args)
         {
             // For testing: Force Japanese locale (comment out after verification)
@@ -64,6 +91,10 @@ Then use the *_remote_* tools; wait_for_completion serves remote consoles too. U
             // (The headless/CI launcher always uses -NoProfile, independent of this flag.)
             PwshLauncherShared.SuppressProfileOnInteractive =
                 Array.Exists(args, a => string.Equals(a, "--no-profile", StringComparison.OrdinalIgnoreCase));
+            // Opt-in: `--require-agent-id` refuses the shared "default" agent
+            // (see ConsoleSessionManager.RequireAgentId).
+            ConsoleSessionManager.RequireAgentId =
+                Array.Exists(args, a => string.Equals(a, "--require-agent-id", StringComparison.OrdinalIgnoreCase));
             // `--console-launch auto|handoff|minimized`: how Windows consoles open (#59).
             PwshLauncherShared.ConsoleLaunchMode = PwshLauncherShared.ParseConsoleLaunch(args, out var consoleLaunchError);
             if (consoleLaunchError != null)
@@ -84,7 +115,7 @@ Then use the *_remote_* tools; wait_for_completion serves remote consoles too. U
                 .AddSingleton<RemoteConsoleRegistry>();
 
             builder.Services
-                .AddMcpServer(options => options.ServerInstructions = ServerInstructions)
+                .AddMcpServer(options => options.ServerInstructions = BuildServerInstructions(ConsoleSessionManager.RequireAgentId))
                 .WithStdioServerTransport()
                 .WithTools<PowerShellTools>()
                 .WithTools<RemoteConsoleTools>()
