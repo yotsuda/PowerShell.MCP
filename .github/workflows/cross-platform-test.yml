@@ -30,7 +30,9 @@ jobs:
     # stay free of Invoke-Expression (the AMSI-heuristic regression guard).
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
+      with:
+        persist-credentials: false
     - name: Parse PowerShell sources and validate manifest
       shell: pwsh
       run: |
@@ -93,7 +95,9 @@ jobs:
     # tag at release time; this just surfaces drift earlier.
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
+      with:
+        persist-credentials: false
     - name: Verify psd1 and both csproj versions agree
       shell: pwsh
       run: |
@@ -134,10 +138,12 @@ jobs:
     timeout-minutes: 15
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
+      with:
+        persist-credentials: false
 
     - name: Setup .NET
-      uses: actions/setup-dotnet@v4
+      uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9   # v4
       with:
         dotnet-version: |
           8.0.x
