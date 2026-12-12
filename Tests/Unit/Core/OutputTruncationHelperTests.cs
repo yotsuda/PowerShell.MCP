@@ -125,6 +125,24 @@ public class OutputTruncationHelperTests : IDisposable
     }
 
     [Fact]
+    public void TruncateIfNeeded_LowThresholdWithStatusLine_PreviewDoesNotOverlap()
+    {
+        Environment.SetEnvironmentVariable(OutputTruncationHelper.TruncationThresholdEnvironmentVariable, "3001");
+        const string status = "✓ Pipeline executed successfully | Window: #1 A | Status: Ready";
+        var head = new string('H', 1000);
+        var tail = new string('T', 1950);
+        var output = status + "\n\n" + head + tail;
+
+        var preview = OutputTruncationHelper.TruncateIfNeeded(output, _testDir);
+
+        Assert.StartsWith(status + Environment.NewLine, preview);
+        Assert.Contains($"{head}{Environment.NewLine}--- truncated (0 chars omitted) ---", preview);
+        Assert.EndsWith($"--- Preview (last ~2000 chars) ---{Environment.NewLine}{tail}", preview);
+        var savedFile = Assert.Single(Directory.GetFiles(_testDir, "pwsh_output_*.txt"));
+        Assert.Equal(output, File.ReadAllText(savedFile));
+    }
+
+    [Fact]
     public void TruncateIfNeeded_OverThreshold_ReturnsTruncatedWithFilePath()
     {
         var output = new string('C', OutputTruncationHelper.TruncationThreshold + 1);

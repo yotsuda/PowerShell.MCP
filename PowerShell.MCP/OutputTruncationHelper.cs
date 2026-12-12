@@ -28,16 +28,14 @@ public static class OutputTruncationHelper
     internal static int TruncationThreshold => ResolveTruncationThreshold(
         Environment.GetEnvironmentVariable(TruncationThresholdEnvironmentVariable));
 
-    // The threshold must exceed the combined preview sizes; otherwise the head
-    // and tail slices overlap, producing duplicated content in the preview.
+    // Keep the default threshold above the combined preview sizes.
     private static readonly bool _ = Validate();
     private static bool Validate()
     {
         Debug.Assert(
             DefaultTruncationThreshold > PreviewHeadSize + PreviewTailSize,
             $"DefaultTruncationThreshold ({DefaultTruncationThreshold}) must be greater than " +
-            $"PreviewHeadSize + PreviewTailSize ({PreviewHeadSize + PreviewTailSize}) " +
-            "to avoid overlapping head/tail previews.");
+            $"PreviewHeadSize + PreviewTailSize ({PreviewHeadSize + PreviewTailSize}).");
         return true;
     }
     internal const string OutputDirectoryName = "PowerShell.MCP.Output";
@@ -77,15 +75,13 @@ public static class OutputTruncationHelper
         // outcome (success / errors / console / location) like any other.
         var (statusLine, body) = SplitStatusLine(output);
 
-        // Compute newline-aligned head boundary
+        // The body can be shorter than the combined preview sizes after removing the status line.
         var headEnd = FindHeadBoundary(body, PreviewHeadSize);
+        var tailStart = Math.Max(headEnd, FindTailBoundary(body, PreviewTailSize));
         var head = body[..headEnd];
-
-        // Compute newline-aligned tail boundary
-        var tailStart = FindTailBoundary(body, PreviewTailSize);
         var tail = body[tailStart..];
 
-        var omitted = body.Length - head.Length - tail.Length;
+        var omitted = tailStart - headEnd;
 
         var filePath = SaveOutputToFile(output, outputDirectory);
 
