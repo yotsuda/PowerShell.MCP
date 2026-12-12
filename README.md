@@ -141,6 +141,7 @@ Old versions can be removed with `Uninstall-PSResource PowerShell.MCP -Version <
 |--------|------|--------|
 | `-NoProfile` | `--no-profile` | Start consoles without `$PROFILE`: faster, deterministic. `-NoProfile:$false` removes it. (Headless/CI always uses `-NoProfile`.) |
 | `-ConsoleLaunch <mode>` | `--console-launch <mode>` | Windows only — how new consoles open (below). `-ConsoleLaunch Auto` removes it. |
+| — | `--require-agent-id` | Claude Desktop: separate consoles per conversation, experimental (below). Add it by hand. |
 
 ```json
 "mcpServers": {
@@ -169,6 +170,15 @@ Old versions can be removed with `Uninstall-PSResource PowerShell.MCP -Version <
 | `POWERSHELL_MCP_STANDBY_REAP_GRACE_SECONDS` | `60` | Seconds from warning to close |
 
 Set these as user or system environment variables, not in the MCP client's `env` block: consoles are separate terminal windows and do not inherit the proxy's environment.
+
+### Separate consoles per conversation in Claude Desktop (`--require-agent-id`, experimental)
+
+Claude Desktop runs one proxy for all its conversations, and its calls do not say which conversation they come from, so by default every conversation uses the same consoles: one conversation's `cd`, variables and running commands are the other's. With `--require-agent-id` in the `pwsh` entry's `args`, a console tool call without an `agent_id` is refused, and the AI is told to call `start_console` with `is_subagent=true` first in each conversation and pass the returned `agent_id` on every call, so each conversation gets consoles of its own. Not needed in Claude Code, which runs a proxy per session.
+
+Experimental, with two limits for now:
+
+- A conversation's consoles are treated like a sub-agent's: one unused for 10 minutes closes even when it is the conversation's last (see above), and the next call opens a new one, without the old one's location and variables.
+- Remote consoles stay shared by all conversations, as without the flag, and a remote result that outran its call arrives with the next call of any conversation.
 
 ### Output truncation threshold
 

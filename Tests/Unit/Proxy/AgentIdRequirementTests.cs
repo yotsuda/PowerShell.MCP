@@ -129,4 +129,15 @@ public class AgentIdRequirementTests
         Assert.NotNull(error);
         Assert.DoesNotContain("Sub-agents", error);
     }
+
+    // Pending remote results: without the flag only the main agent collects
+    // them; with it no call is "default", so every conversation's call does.
+    [Theory]
+    [InlineData("default", false, true)]
+    [InlineData("sa-12345678", false, false)]
+    [InlineData("sa-12345678", true, true)]
+    public void SeesRemoteConsoles(string agentId, bool requireAgentId, bool expected)
+    {
+        Assert.Equal(expected, RemoteConsoleTools.SeesRemoteConsoles(agentId, requireAgentId));
+    }
 }

@@ -222,18 +222,29 @@ public class RemoteConsoleTools
     // ----- shared with the local tools: pending remote results -----
 
     /// <summary>
+    /// Whether a local tool call of this agent also collects pending remote
+    /// results. The remote tools have no agent_id: their consoles belong to
+    /// the conversation, so a sub-agent's call must not walk off with the main
+    /// agent's result, and only "default" collects them. Under
+    /// --require-agent-id no call is "default" (each conversation of a shared
+    /// proxy holds its own id), so every call collects them, as every
+    /// conversation's call did before the flag.
+    /// </summary>
+    internal static bool SeesRemoteConsoles(string agentId, bool requireAgentId)
+        => requireAgentId || agentId == "default";
+
+    /// <summary>
     /// For every remote console with a result pending, what there is to
     /// report: the collected output of the ones that are done (and no longer
     /// pending), and a status block for the ones still running, paused at a
     /// prompt, or not reachable right now (still pending). Only the main
-    /// agent sees remote consoles — the remote tools have no agent_id, so
-    /// a sub-agent's call must not walk off with the main agent's result.
+    /// agent sees remote consoles (<see cref="SeesRemoteConsoles"/>).
     /// Empty when this server has no remote consoles.
     /// </summary>
     internal static async Task<(string completed, string busy)> CollectPendingAsync(string agentId, CancellationToken ct, RemoteConsoleClient? except = null)
     {
         var registry = RemoteConsoleRegistry.Current;
-        if (registry == null || agentId != "default") return ("", "");
+        if (registry == null || !SeesRemoteConsoles(agentId, ConsoleSessionManager.RequireAgentId)) return ("", "");
 
         var completed = new List<string>();
         var busy = new List<string>();
@@ -263,7 +274,7 @@ public class RemoteConsoleTools
         var still = new List<RemoteConsoleClient>();
         var anyReady = false;
         var registry = RemoteConsoleRegistry.Current;
-        if (registry == null || agentId != "default") return (still, false);
+        if (registry == null || !SeesRemoteConsoles(agentId, ConsoleSessionManager.RequireAgentId)) return (still, false);
         foreach (var client in registry.PendingResults())
         {
             if (await IsFreeAsync(client, ct)) anyReady = true;
