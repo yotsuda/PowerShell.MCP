@@ -702,6 +702,11 @@ if (-not (Test-Path Variable:global:McpTimer)) {
                 # the items emitted up to that point in $pipelineStream.
                 $pipelineStream = [System.Collections.Generic.List[object]]::new()
 
+                # What the command shows from here on, for close_console to
+                # return if it ends the console before the command finishes
+                # (#61). Not for the silent probes, which show nothing.
+                if (-not $Silent) { [PowerShell.MCP.Services.RunningOutput]::Begin() }
+
                 $origOut = [Console]::Out
                 $origErr = [Console]::Error
                 $consoleOutBuf = [System.Text.StringBuilder]::new()
@@ -803,6 +808,7 @@ if (-not (Test-Path Variable:global:McpTimer)) {
                     }
                 }
                 finally {
+                    [PowerShell.MCP.Services.RunningOutput]::End()
                     [Console]::SetOut($origOut)
                     [Console]::SetError($origErr)
                     # Restore host UI's external writer if we swapped.

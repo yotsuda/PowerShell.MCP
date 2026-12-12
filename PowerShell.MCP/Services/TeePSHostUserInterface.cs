@@ -103,12 +103,14 @@ public sealed class TeePSHostUserInterface : PSHostUserInterface
     {
         using (TeeTextWriter.Suppress()) _inner.Write(value);
         if (value != null) _capture.Append(value);
+        RunningOutput.Append(value);
     }
 
     public override void Write(ConsoleColor foregroundColor, ConsoleColor backgroundColor, string value)
     {
         using (TeeTextWriter.Suppress()) _inner.Write(foregroundColor, backgroundColor, value);
         if (value != null) _capture.Append(value);
+        RunningOutput.Append(value);
     }
 
     public override void WriteLine(string value)
@@ -116,16 +118,18 @@ public sealed class TeePSHostUserInterface : PSHostUserInterface
         using (TeeTextWriter.Suppress()) _inner.WriteLine(value);
         if (value != null) _capture.Append(value);
         _capture.Append('\n');
+        RunningOutput.AppendLine(value);
     }
 
-    // Per-stream writers: pure passthrough. The polling engine captures
-    // these signals via the stream system (-WarningVariable,
-    // -InformationVariable, 2>&1 4>&1 5>&1) so a host-level tap here
-    // would double-count.
-    public override void WriteErrorLine(string value) { using (TeeTextWriter.Suppress()) _inner.WriteErrorLine(value); }
-    public override void WriteDebugLine(string message) { using (TeeTextWriter.Suppress()) _inner.WriteDebugLine(message); }
-    public override void WriteVerboseLine(string message) { using (TeeTextWriter.Suppress()) _inner.WriteVerboseLine(message); }
-    public override void WriteWarningLine(string message) { using (TeeTextWriter.Suppress()) _inner.WriteWarningLine(message); }
+    // Per-stream writers: passthrough. The polling engine captures these
+    // signals via the stream system (-WarningVariable, -InformationVariable,
+    // 2>&1 4>&1 5>&1) so a tap into the result here would double-count. They
+    // go only to RunningOutput, the console's text so far, with the prefix
+    // the console shows.
+    public override void WriteErrorLine(string value) { using (TeeTextWriter.Suppress()) _inner.WriteErrorLine(value); RunningOutput.AppendLine(value); }
+    public override void WriteDebugLine(string message) { using (TeeTextWriter.Suppress()) _inner.WriteDebugLine(message); RunningOutput.AppendLine("DEBUG: " + message); }
+    public override void WriteVerboseLine(string message) { using (TeeTextWriter.Suppress()) _inner.WriteVerboseLine(message); RunningOutput.AppendLine("VERBOSE: " + message); }
+    public override void WriteWarningLine(string message) { using (TeeTextWriter.Suppress()) _inner.WriteWarningLine(message); RunningOutput.AppendLine("WARNING: " + message); }
     public override void WriteProgress(long sourceId, ProgressRecord record) { using (TeeTextWriter.Suppress()) _inner.WriteProgress(sourceId, record); }
 
     // Interactive prompts: pure passthrough so a human at the visible

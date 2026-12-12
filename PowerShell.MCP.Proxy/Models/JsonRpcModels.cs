@@ -45,6 +45,13 @@ public class ConsumeOutputParams : PowerShellMcpParams
     public override string Name { get; } = "consume_output";
 }
 
+// What the AI command running in a console has shown so far (close_console, #61).
+public class RunningOutputParams : PowerShellMcpParams
+{
+    [JsonPropertyName("name")]
+    public override string Name { get; } = "running_output";
+}
+
 // Pushes a tool response back into a console's cache after the MCP client
 // cancelled the call it was meant for. See PowerShellTools.StashIfCancelledAsync.
 public class CacheOutputParams : PowerShellMcpParams

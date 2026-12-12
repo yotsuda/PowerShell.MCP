@@ -376,7 +376,7 @@ public class PowerShellTools
     }
 
     [McpServerTool]
-    [Description(@"Forcibly close (kill) a PowerShell console by its PID. Use to abandon a console paused at an interactive prompt (see the awaiting-input notice) or stuck on a runaway command. The PID is the number shown in tool output as '#<pid> <name>'. Only consoles owned by this session can be closed. Any undrained output the console still holds from an already-finished command — including on a busy console that is running a new command while an earlier result sits uncollected — is harvested and returned in this response before the console is killed. The next command auto-starts a fresh console.
+    [Description(@"Forcibly close (kill) a PowerShell console by its PID. Use to abandon a console paused at an interactive prompt (see the awaiting-input notice) or stuck on a runaway command. The PID is the number shown in tool output as '#<pid> <name>'. Only consoles owned by this session can be closed. Any undrained output the console still holds from an already-finished command — including on a busy console that is running a new command while an earlier result sits uncollected — is harvested and returned in this response before the console is killed, and so is what a command still running there has shown so far. The next command auto-starts a fresh console.
 
 If the target has unsubmitted text at its prompt, a human is typing in it: the first call REFUSES, closes nothing, and leaves its pending output untouched. Call close_console for the same pid again to close it anyway — the retry is the confirmation, so only repeat it if you actually intend to kill a console someone is using. A console that is merely awaiting_input (a program waiting on Read-Host, not a human mid-keystroke) closes on the first call as usual.")]
     public static async Task<string> CloseConsole(
@@ -423,6 +423,7 @@ If the target has unsubmitted text at its prompt, a human is typing in it: the f
         bool probeOk = false;
         bool typedText = false;
         double sampleAge = -1;
+        GetStatusResponse? status = null;
         try
         {
             var st = await powerShellService.GetStatusFromPipeAsync(pipeName, cancellationToken);
@@ -431,6 +432,7 @@ If the target has unsubmitted text at its prompt, a human is typing in it: the f
                 probeOk = true;
                 typedText = st.TypedText;
                 sampleAge = st.TypedTextAgeSeconds;
+                status = st;
             }
         }
         catch (Exception ex)
@@ -476,6 +478,27 @@ If the target has unsubmitted text at its prompt, a human is typing in it: the f
             Console.Error.WriteLine($"[WARN] CloseConsole drain for #{pid} failed: {ex.Message}");
         }
 
+        // The command the close is about to end never finishes, so its result
+        // is never built: what it has shown so far is read now, or it dies
+        // with the process (#61). Often that is what tells the AI why it hung.
+        // Read from the pipe thread, which answers while the command runs; a
+        // console that does not answer in time is closed anyway.
+        string? runningOutput = null;
+        if (status?.Status is "busy" or "awaiting_input")
+        {
+            try
+            {
+                var shown = await powerShellService.ReadRunningOutputFromPipeAsync(pipeName, cancellationToken)
+                    .WaitAsync(RunningOutputTimeout, cancellationToken);
+                if (shown != null)
+                    runningOutput = FormatRunningOutput(status.Pipeline, shown);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                Console.Error.WriteLine($"[WARN] CloseConsole running output for #{pid} failed: {ex.Message}");
+            }
+        }
+
         try
         {
             System.Diagnostics.Process.GetProcessById(pid).Kill();
@@ -494,7 +517,25 @@ If the target has unsubmitted text at its prompt, a human is typing in it: the f
 
         return Wrap(PipelineHelper.JoinBlocks(
             drainedOutput,
+            runningOutput,
             $"✓ Closed console #{pid}. The next command will auto-start a fresh console."));
+    }
+
+    private static readonly TimeSpan RunningOutputTimeout = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// What the command close_console ended had shown, under its own heading so
+    /// it is not taken for a finished result. "In its console": output that
+    /// PowerShell had not written yet is not there — chiefly a table, which
+    /// Out-Host holds back until more objects arrive or the pipeline ends.
+    /// </summary>
+    internal static string FormatRunningOutput(string? pipeline, string shown)
+    {
+        var heading = "⚠ What the command still running had shown in its console when the console was closed";
+        if (!string.IsNullOrEmpty(pipeline)) heading += $" | Pipeline: {pipeline}";
+        return string.IsNullOrWhiteSpace(shown)
+            ? heading + "\nIt had shown nothing."
+            : heading + "\n" + shown;
     }
 
     /// <summary>

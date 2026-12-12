@@ -15,6 +15,7 @@ namespace PowerShell.MCP.Tests.Unit.Core;
 /// the whole output again under "CONSOLE.OUT (direct)". Host writes are now
 /// made inside TeeTextWriter.Suppress: still shown, not captured.
 /// </summary>
+[Collection("RunningOutput")] // the tees also feed RunningOutput, which RunningOutputTests reads
 public class TeeTextWriterTests
 {
     [Fact]

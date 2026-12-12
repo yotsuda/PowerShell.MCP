@@ -1061,6 +1061,19 @@ public class NamedPipeServer : IDisposable
                 return;
             }
 
+            // running_output: what the AI command running now has shown so far
+            // (RunningOutput), read without touching the runspace or the
+            // command. close_console asks for it just before it kills a busy
+            // console (#61). running is false when no AI command is running.
+            if (name == "running_output")
+            {
+                var pid = System.Diagnostics.Process.GetCurrentProcess().Id;
+                var text = RunningOutput.Snapshot();
+                var header = JsonSerializer.Serialize(new { pid, status = "success", running = text != null });
+                await SendMessageAsync(pipeServer, header + "\n\n" + (text ?? ""), cancellationToken);
+                return;
+            }
+
             // Handle cache_output request - puts back a response the proxy
             // could not deliver because the MCP client had already cancelled
             // (or timed out) the call it belonged to. Handled next to
