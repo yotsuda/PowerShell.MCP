@@ -174,15 +174,19 @@ public class PowerShellTools
     /// Returns (agentId, isNewlyAllocated, errorMessage).
     /// </summary>
     private static (string agentId, bool isNewlyAllocated, string? error) ResolveAgentId(bool isSubAgent, string? agentId)
+        => ResolveAgentId(isSubAgent, agentId, ConsoleSessionManager.RequireAgentId);
+
+    /// <param name="requireAgentId">--require-agent-id: the shared "default" agent is refused.</param>
+    internal static (string agentId, bool isNewlyAllocated, string? error) ResolveAgentId(bool isSubAgent, string? agentId, bool requireAgentId)
     {
         if (!string.IsNullOrEmpty(agentId))
         {
             // Validate provided agent_id
             var resolved = agentId!;
-            if (resolved == "default" && ConsoleSessionManager.RequireAgentId)
+            if (resolved == "default" && requireAgentId)
                 return (resolved, false, AgentIdRequiredError);
             if (!ConsoleSessionManager.Instance.IsValidAgentId(resolved))
-                return (resolved, false, $"❌ Invalid agent_id '{resolved}'. Sub-agents must first call start_console with is_subagent=true to obtain a valid agent_id. Do not pass arbitrary strings as agent_id.");
+                return (resolved, false, InvalidAgentIdError(resolved, requireAgentId));
             return (resolved, false, null);
         }
 
@@ -193,12 +197,37 @@ public class PowerShellTools
             return (newId, true, null);
         }
 
-        if (ConsoleSessionManager.RequireAgentId)
+        if (requireAgentId)
             return ("default", false, AgentIdRequiredError);
         return ("default", false, null);
     }
 
-    private const string AgentIdRequiredError = "❌ No agent_id: this server runs with --require-agent-id, so the shared default console pool is disabled. Call start_console with is_subagent=true once, then pass the returned agent_id on every call (wait_for_completion and close_console included).";
+    /// <summary>
+    /// Checks the agent_id of a wait_for_completion call, which never allocates
+    /// one: it needs an id that an earlier call returned.
+    /// </summary>
+    internal static (string agentId, string? error) ValidateWaitAgentId(string? agentId, bool isSubAgent, bool requireAgentId)
+    {
+        if (isSubAgent && string.IsNullOrEmpty(agentId))
+            return ("default", requireAgentId
+                ? "❌ wait_for_completion needs the agent_id returned by start_console: call start_console with is_subagent=true first, then pass that agent_id."
+                : "❌ Sub-agents must obtain an agent_id by calling start_console, get_current_location, or execute_command with is_subagent=true before calling wait_for_completion.");
+
+        var id = string.IsNullOrEmpty(agentId) ? "default" : agentId!;
+        if (id == "default" && requireAgentId)
+            return (id, AgentIdRequiredError);
+        if (!ConsoleSessionManager.Instance.IsValidAgentId(id))
+            return (id, InvalidAgentIdError(id, requireAgentId));
+        return (id, null);
+    }
+
+    internal const string AgentIdRequiredError = "❌ No agent_id: this server runs with --require-agent-id, so the shared default console pool is disabled. Call start_console with is_subagent=true once, then pass the returned agent_id on every call (wait_for_completion and close_console included).";
+
+    // With --require-agent-id every conversation holds an agent_id, so the
+    // message must not talk about sub-agents only.
+    internal static string InvalidAgentIdError(string agentId, bool requireAgentId) => requireAgentId
+        ? $"❌ Invalid agent_id '{agentId}'. Call start_console with is_subagent=true to obtain a valid agent_id (a restarted proxy forgets the ones it issued), then pass it on every call. Do not pass arbitrary strings as agent_id."
+        : $"❌ Invalid agent_id '{agentId}'. Sub-agents must first call start_console with is_subagent=true to obtain a valid agent_id. Do not pass arbitrary strings as agent_id.";
 
     /// <summary>
     /// Prepends the 🔑 agent_id notice to a tool response when a new sub-agent
@@ -1322,18 +1351,9 @@ Rare: git, node, npm, python, dotnet, curl, ssh are unaffected; programs that pr
     {
         var sessionManager = ConsoleSessionManager.Instance;
 
-        // wait_for_completion requires an existing agent_id for sub-agents
-        if (is_subagent && string.IsNullOrEmpty(agent_id))
-            return "❌ Sub-agents must obtain an agent_id by calling start_console, get_current_location, or execute_command with is_subagent=true before calling wait_for_completion.";
-
-        var agentId = string.IsNullOrEmpty(agent_id) ? "default" : agent_id;
-
-        if (agentId == "default" && ConsoleSessionManager.RequireAgentId)
-            return AgentIdRequiredError;
-
-        // Validate agent_id
-        if (!ConsoleSessionManager.Instance.IsValidAgentId(agentId))
-            return $"❌ Invalid agent_id '{agentId}'. Sub-agents must first call start_console with is_subagent=true to obtain a valid agent_id. Do not pass arbitrary strings as agent_id.";
+        var (agentId, waitAgentIdError) = ValidateWaitAgentId(agent_id, is_subagent, ConsoleSessionManager.RequireAgentId);
+        if (waitAgentIdError != null)
+            return waitAgentIdError;
 
         timeout_seconds = TimeoutCeiling.Clamp(timeout_seconds, 1);
 
