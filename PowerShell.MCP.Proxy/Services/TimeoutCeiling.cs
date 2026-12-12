@@ -29,6 +29,14 @@ namespace PowerShell.MCP.Proxy.Services;
 ///   and they send notifications/cancelled when they do abort, so the
 ///   re-cache path catches what the ceiling would otherwise have to prevent.
 ///   170 stays right for both.
+/// - <b>1800s</b> for Claude Code 2.1.337 and later, measured to move a call
+///   still running at 120s to a background task and hand the AI the result
+///   when the call returns. Under the 170s ceiling that result was a
+///   "⧗ Pipeline is running" body the client then announced as the task
+///   having completed, and the AI had to call wait_for_completion to get
+///   what it was told it already had. With the longer ceiling the
+///   background task finishes when the command does, carrying its output,
+///   and the AI goes on with other work meanwhile.
 ///
 /// An unrecognised or absent client name falls to 50: the failure direction
 /// is one extra round trip, never a lost result.
@@ -41,8 +49,23 @@ public static class TimeoutCeiling
     /// <summary>Ceiling for clients measured to tolerate a long blocking call.</summary>
     public const int RelaxedSeconds = 170;
 
+    /// <summary>Ceiling for clients that move a long call to the background and deliver its result.</summary>
+    public const int BackgroundingSeconds = 1800;
+
     /// <summary>The DLL's own upper bound; nothing may exceed it.</summary>
-    public const int HardMaxSeconds = 170;
+    public const int HardMaxSeconds = 1800;
+
+    /// <summary>The first Claude Code measured to move a long call to the background (2.1.337, 2026-12-06).</summary>
+    private static readonly Version ClaudeCodeBackgrounding = new(2, 1, 337);
+
+    /// <summary>
+    /// A tool's timeout_seconds left unset: the ceiling in force, so a call
+    /// waits as long as its client does (see <see cref="Requested"/>).
+    /// </summary>
+    public const int UseCeiling = -1;
+
+    /// <summary>The timeout a call asked for, the unset default read as the ceiling.</summary>
+    public static int Requested(int timeoutSeconds) => timeoutSeconds < 0 ? _current : timeoutSeconds;
 
     /// <summary>Escape hatch for an operator who knows their client's timeout.</summary>
     public const string EnvVarName = "POWERSHELL_MCP_TIMEOUT_CEILING";
@@ -64,16 +87,16 @@ public static class TimeoutCeiling
     /// ceiling. Called on every blocking tool call; the answer cannot change
     /// within a session, so repeat calls are just cheap re-resolution.
     /// </summary>
-    public static void ObserveClient(string? clientName)
+    public static void ObserveClient(string? clientName, string? clientVersion)
     {
-        _current = Resolve(clientName, Environment.GetEnvironmentVariable(EnvVarName));
+        _current = Resolve(clientName, clientVersion, Environment.GetEnvironmentVariable(EnvVarName));
     }
 
     /// <summary>
-    /// The ceiling decision, as a pure function of the two inputs, so it can
+    /// The ceiling decision, as a pure function of its inputs, so it can
     /// be tested without a live server or a mutated environment.
     /// </summary>
-    public static int Resolve(string? clientName, string? envValue)
+    public static int Resolve(string? clientName, string? clientVersion, string? envValue)
     {
         // An explicit operator override wins over anything we infer, but is
         // still held to the DLL's hard maximum. A malformed value is ignored
@@ -82,7 +105,7 @@ public static class TimeoutCeiling
             return Math.Min(configured, HardMaxSeconds);
 
         if (string.Equals(clientName, ClaudeCodeClientName, StringComparison.OrdinalIgnoreCase))
-            return RelaxedSeconds;
+            return Version.TryParse(clientVersion, out var v) && v >= ClaudeCodeBackgrounding ? BackgroundingSeconds : RelaxedSeconds;
 
         return ConservativeSeconds;
     }

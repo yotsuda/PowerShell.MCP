@@ -87,7 +87,6 @@ Full path to the PowerShell.MCP.Proxy executable for the current platform.
 ## RELATED LINKS
 
 - [Get-MCPOwner]()
-- [Register-PwshToClaudeCode]()
-- [Register-PwshToClaudeDesktop]()
+- [Add-PwshMcp]()
 - [Stop-AllPwsh]()
 

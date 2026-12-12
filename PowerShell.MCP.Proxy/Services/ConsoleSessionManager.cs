@@ -293,6 +293,8 @@ public class ConsoleSessionManager
             state.ActivePipeName = pipeName;
             if (pipeName != null)
             {
+                // A pipe in use answers: a later death is news again.
+                _reportedDeadPipes.Remove(pipeName);
                 var pid = GetPidFromPipeName(pipeName);
                 if (pid.HasValue) state.KnownOwnedPids.Add(pid.Value);
                 Console.Error.WriteLine($"[INFO] ConsoleSessionManager: Active pipe set to '{pipeName}' (agent={agentId})");
@@ -369,6 +371,7 @@ public class ConsoleSessionManager
                 state.KnownOwnedPids.Remove(pid.Value);
                 _pidToTitle.Remove(pid.Value);
                 _pidToLastAiCwd.Remove(pid.Value);
+                RemoveStaleSocket(pipeName, pid.Value, ClosedConsoleNotices.IsProcessAlive);
             }
             Console.Error.WriteLine($"[INFO] ConsoleSessionManager: Cleared dead pipe '{pipeName}' (agent={agentId})");
 
@@ -391,9 +394,6 @@ public class ConsoleSessionManager
     /// <param name="agentId">If specified with proxyPid, only returns pipes for this agent (format: {name}.{proxyPid}.{agentId}.*)</param>
     public IEnumerable<string> EnumeratePipes(int? proxyPid = null, string? agentId = null)
     {
-        IEnumerable<string> paths;
-        bool isWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
-
         // Build filter pattern based on proxyPid and agentId
         string filterPattern;
         if (proxyPid.HasValue && agentId != null)
@@ -404,6 +404,20 @@ public class ConsoleSessionManager
             // "PSMCP.*", not "PSMCP*": the latter also matches another base
             // name that starts the same way (PSMCPDEV.*).
             filterPattern = $"{DefaultPipeName}.*";
+        return ScanPipes(filterPattern);
+    }
+
+    /// <summary>
+    /// A console's read-only status pipe for Get-MCPSession:
+    /// {name}-status.{pwshPid}. Must match the module's
+    /// StatusPipeServer.PipeNameFor.
+    /// </summary>
+    internal static string StatusPipeNameFor(string pipeBaseName, int pwshPid) => $"{pipeBaseName}-status.{pwshPid}";
+
+    private static IEnumerable<string> ScanPipes(string filterPattern)
+    {
+        IEnumerable<string> paths;
+        bool isWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
 
         try
         {
@@ -415,15 +429,7 @@ public class ConsoleSessionManager
             else
             {
                 // Linux/macOS: .NET Named Pipes use Unix Domain Sockets at CoreFxPipe_*
-                // macOS may use $TMPDIR instead of /tmp
-                var directories = new List<string> { "/tmp" };
-                var tmpDir = Environment.GetEnvironmentVariable("TMPDIR");
-                if (!string.IsNullOrEmpty(tmpDir) && tmpDir != "/tmp" && tmpDir != "/tmp/")
-                {
-                    directories.Add(tmpDir.TrimEnd('/'));
-                }
-
-                paths = directories
+                paths = UnixSocketDirectories()
                     .Where(Directory.Exists)
                     .SelectMany(dir =>
                     {
@@ -469,6 +475,150 @@ public class ConsoleSessionManager
             {
                 yield return pipe;
             }
+        }
+    }
+
+    /// <summary>
+    /// Where .NET puts a named pipe's Unix domain socket (CoreFxPipe_{name}):
+    /// /tmp, and on macOS possibly $TMPDIR.
+    /// </summary>
+    internal static IReadOnlyList<string> UnixSocketDirectories()
+    {
+        var directories = new List<string> { "/tmp" };
+        var tmpDir = Environment.GetEnvironmentVariable("TMPDIR");
+        if (!string.IsNullOrEmpty(tmpDir) && tmpDir != "/tmp" && tmpDir != "/tmp/")
+            directories.Add(tmpDir.TrimEnd('/'));
+        return directories;
+    }
+
+    /// <summary>
+    /// Linux/macOS: deletes the socket file a dead console left behind. On
+    /// Windows a named pipe goes with its process; a Unix domain socket file
+    /// does not, whether the console exited or was killed. Left there, every
+    /// later scan found it as a pipe that does not answer and reported the
+    /// console closed again, on every call (seen 2026-11-21 on RHEL 8.5: one
+    /// warning per closed console, repeated in each response). Only when the
+    /// process is gone: a live process behind a silent pipe (module removed,
+    /// or stuck) keeps its socket.
+    /// </summary>
+    /// <param name="isUnix">Tests only: overrides the platform check.</param>
+    /// <param name="directories">Tests only: overrides <see cref="UnixSocketDirectories"/>.</param>
+    internal static void RemoveStaleSocket(string pipeName, int pid, Func<int, bool> isProcessAlive,
+        bool? isUnix = null, IReadOnlyList<string>? directories = null)
+    {
+        if (!(isUnix ?? !RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) || isProcessAlive(pid)) return;
+        // The console's status pipe goes with it ({name}-status.{pid}; the
+        // status pipe's own name has no further status pipe).
+        var baseName = pipeName.Split('.')[0];
+        var names = baseName.EndsWith("-status", StringComparison.Ordinal)
+            ? new[] { pipeName }
+            : new[] { pipeName, StatusPipeNameFor(baseName, pid) };
+        foreach (var dir in directories ?? UnixSocketDirectories())
+        {
+            foreach (var name in names)
+            {
+                try
+                {
+                    var path = Path.Combine(dir, "CoreFxPipe_" + name);
+                    if (File.Exists(path))
+                    {
+                        File.Delete(path);
+                        Console.Error.WriteLine($"[INFO] ConsoleSessionManager: Removed stale socket '{path}'");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine($"[WARN] ConsoleSessionManager: Could not remove stale socket for '{name}': {ex.Message}");
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Linux/macOS: removes the sockets other proxies' consoles left behind
+    /// once that proxy and that console are both gone. A proxy cleans up only
+    /// its own pipes (<see cref="ClearDeadPipe"/>), so the consoles of an
+    /// earlier session that closed after it, or with it, kept their sockets in
+    /// /tmp for good, one more set per restart of the client. A pipe whose
+    /// proxy or console is still running — another session's — is left alone.
+    /// </summary>
+    public void SweepOrphanedSockets()
+    {
+        if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            SweepOrphanedSockets(
+                EnumeratePipes().Concat(ScanPipes(StatusPipeNameFor(DefaultPipeName, 0)[..^1] + "*")),
+                ProxyPid, ClosedConsoleNotices.IsProcessAlive);
+    }
+
+    /// <param name="isUnix">Tests only: overrides the platform check.</param>
+    /// <param name="directories">Tests only: overrides <see cref="UnixSocketDirectories"/>.</param>
+    internal static void SweepOrphanedSockets(IEnumerable<string> pipeNames, int ownProxyPid, Func<int, bool> isProcessAlive,
+        bool? isUnix = null, IReadOnlyList<string>? directories = null)
+    {
+        foreach (var pipeName in pipeNames)
+        {
+            var segments = pipeName.Split('.');
+
+            // A status pipe, {name}-status.{pwshPid}: gone with its console.
+            // Removing a dead console's control socket takes this one too, but
+            // one whose control socket went first (an earlier proxy version
+            // removed only that) would otherwise stay for good.
+            if (segments.Length == 2 && segments[0].EndsWith("-status", StringComparison.Ordinal))
+            {
+                if (int.TryParse(segments[1], out var consolePid))
+                    RemoveStaleSocket(pipeName, consolePid, isProcessAlive, isUnix, directories);
+                continue;
+            }
+
+            // Owned: {name}.{proxyPid}.{agentId}.{pwshPid}. Unowned pipes are
+            // looked at by the discovery itself.
+            if (segments.Length < 4
+                || !int.TryParse(segments[1], out var proxyPid)
+                || !int.TryParse(segments[^1], out var pwshPid))
+                continue;
+            if (proxyPid == ownProxyPid || isProcessAlive(proxyPid))
+                continue;
+            RemoveStaleSocket(pipeName, pwshPid, isProcessAlive, isUnix, directories);
+        }
+    }
+
+    // Dead pipes already reported. A pipe whose socket could not be removed
+    // (a PID reused by an unrelated process keeps it, by design) is still
+    // found by every scan; it is reported once, not on every call.
+    private readonly HashSet<string> _reportedDeadPipes = new();
+
+    /// <summary>
+    /// True the first time a dead pipe is reported, false after that (until the
+    /// pipe is in use again, see <see cref="SetActivePipeName"/>).
+    /// </summary>
+    public bool TryMarkDeadPipeReported(string pipeName)
+    {
+        lock (_lock) { return _reportedDeadPipes.Add(pipeName); }
+    }
+
+    // Reports the AI must pass on to the user ("started a new console #7060 Silk"),
+    // per agent, until the next tool response carries them.
+    private readonly Dictionary<string, List<string>> _pendingUserReports = new();
+
+    /// <summary>Queues a report for the agent's next tool response.</summary>
+    public void QueueUserReport(string agentId, string report)
+    {
+        lock (_lock)
+        {
+            if (!_pendingUserReports.TryGetValue(agentId, out var list))
+                _pendingUserReports[agentId] = list = new List<string>();
+            list.Add(report);
+        }
+    }
+
+    /// <summary>Returns and clears the agent's queued reports (empty when none).</summary>
+    public List<string> TakeUserReports(string agentId)
+    {
+        lock (_lock)
+        {
+            if (!_pendingUserReports.Remove(agentId, out var list))
+                return new List<string>();
+            return list;
         }
     }
 

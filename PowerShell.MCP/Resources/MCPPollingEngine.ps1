@@ -12,6 +12,12 @@ if (-not (Test-Path Variable:global:McpTimer)) {
     # running PowerShell command and to re-arm the engine through the stop.
     try { [PowerShell.MCP.Services.ConsoleControl]::RegisterEngine([System.Management.Automation.Runspaces.Runspace]::DefaultRunspace, $global:McpTimer) } catch {}
 
+    # Linux/macOS: PSReadLine's key thread must not hold the stdin lock while it
+    # waits, or its idle loop -- which runs this engine -- stops at the first
+    # cursor query until a key is pressed (see ReadKeyPolling). Here, on the home
+    # thread inside a command, no key is being read, so the next one uses it.
+    try { [void][PowerShell.MCP.Services.ReadKeyPolling]::Install() } catch {}
+
     # Trim PSReadLine history file if it exceeds 1MB to prevent input lag
     if ($IsWindows) {
         try {
@@ -167,7 +173,7 @@ if (-not (Test-Path Variable:global:McpTimer)) {
                         Write-Host "This window closes in $mcpCloseMin min unless another AI session connects or you run a command in it." -ForegroundColor Yellow
                     }
                     [Console]::WriteLine()
-                    try { $global:McpEngineRenderingPrompt = $true; try { $p = & { prompt } } finally { $global:McpEngineRenderingPrompt = $false }; [Console]::Write($p.TrimEnd(' ').TrimEnd('>') + '> ') } catch { [Console]::Write("PS $((Get-Location).Path)> ") }
+                    try { $global:McpEngineRenderingPrompt = $true; try { $p = & { prompt } } finally { $global:McpEngineRenderingPrompt = $false }; $pt = $p -join ''; [Console]::Write($(if ($pt) { $pt } else { 'PS> ' })) } catch { [Console]::Write("PS $((Get-Location).Path)> ") }
                 }
             }
 
@@ -195,7 +201,7 @@ if (-not (Test-Path Variable:global:McpTimer)) {
                         Write-Host $mcpNotice.Item1 -ForegroundColor $mcpNotice.Item2
                     }
                     [Console]::WriteLine()
-                    try { $global:McpEngineRenderingPrompt = $true; try { $p = & { prompt } } finally { $global:McpEngineRenderingPrompt = $false }; [Console]::Write(($p -join '').TrimEnd(' ').TrimEnd('>') + '> ') } catch { [Console]::Write("PS $((Get-Location).Path)> ") }
+                    try { $global:McpEngineRenderingPrompt = $true; try { $p = & { prompt } } finally { $global:McpEngineRenderingPrompt = $false }; $pt = $p -join ''; [Console]::Write($(if ($pt) { $pt } else { 'PS> ' })) } catch { [Console]::Write("PS $((Get-Location).Path)> ") }
                 }
             } catch {}
 
@@ -360,7 +366,9 @@ if (-not (Test-Path Variable:global:McpTimer)) {
                             # window and its farewell line are about to vanish, and
                             # the AI otherwise learns nothing — it kept waiting for
                             # a job this console had taken down with it.
-                            $idleMin = [int][Math]::Round([PowerShell.MCP.Services.ConsoleLiveness]::IdleSeconds / 60)
+                            # The same clock the close was decided on (it restarts
+                            # at text last seen half-typed at the prompt).
+                            $idleMin = [int][Math]::Round([PowerShell.MCP.Services.ConsoleLiveness]::ReapIdleSeconds / 60)
                             [PowerShell.MCP.Services.ConsoleLiveness]::RecordSelfClose("closed itself after $idleMin min without use (idle standby, not this session's most recently used console; a ${global:McpReapGraceSec}s warning was shown in its window)")
                             [Environment]::Exit(0)
                         }
@@ -421,6 +429,16 @@ if (-not (Test-Path Variable:global:McpTimer)) {
                     }
                 }
                 $script:McpSandbox
+            }
+
+            # A line a native program wrote to stderr, as PowerShell 7 hands it
+            # through 2>&1: an ErrorRecord around a RemoteException, its id
+            # NativeCommandError (the first line) or NativeCommandErrorMessage
+            # (the rest). Output, not a PowerShell error.
+            function Test-NativeStderrRecord {
+                param($Record)
+                $Record.Exception -is [System.Management.Automation.RemoteException] -and
+                    $Record.FullyQualifiedErrorId -in 'NativeCommandError', 'NativeCommandErrorMessage'
             }
 
             function Invoke-Captured {
@@ -684,6 +702,11 @@ if (-not (Test-Path Variable:global:McpTimer)) {
                 # the items emitted up to that point in $pipelineStream.
                 $pipelineStream = [System.Collections.Generic.List[object]]::new()
 
+                # What the command shows from here on, for close_console to
+                # return if it ends the console before the command finishes
+                # (#61). Not for the silent probes, which show nothing.
+                if (-not $Silent) { [PowerShell.MCP.Services.RunningOutput]::Begin() }
+
                 $origOut = [Console]::Out
                 $origErr = [Console]::Error
                 $consoleOutBuf = [System.Text.StringBuilder]::new()
@@ -785,6 +808,7 @@ if (-not (Test-Path Variable:global:McpTimer)) {
                     }
                 }
                 finally {
+                    [PowerShell.MCP.Services.RunningOutput]::End()
                     [Console]::SetOut($origOut)
                     [Console]::SetError($origErr)
                     # Restore host UI's external writer if we swapped.
@@ -809,7 +833,9 @@ if (-not (Test-Path Variable:global:McpTimer)) {
                 $seenErrors = @{}
                 $dedupedStream = [System.Collections.Generic.List[object]]::new()
                 foreach ($item in $pipelineStream) {
-                    if ($item -is [System.Management.Automation.ErrorRecord]) {
+                    # (a native program's stderr lines are its output: two
+                    # alike, such as two git warnings, both stay)
+                    if ($item -is [System.Management.Automation.ErrorRecord] -and -not (Test-NativeStderrRecord $item)) {
                         $key = "$($item.Exception.Message)|$($item.FullyQualifiedErrorId)|$($item.CategoryInfo.Category)"
                         if ($seenErrors.ContainsKey($key)) { continue }
                         $seenErrors[$key] = $true
@@ -1008,7 +1034,18 @@ if (-not (Test-Path Variable:global:McpTimer)) {
                     }
                 }
                 foreach ($item in $StreamResults.PipelineItems) {
-                    if ($item -is [System.Management.Automation.ErrorRecord]) {
+                    if ($item -is [System.Management.Automation.ErrorRecord] -and (Test-NativeStderrRecord $item)) {
+                        # A native program's stderr line is output, not an
+                        # error: git, npm and dotnet write progress and
+                        # warnings there ("Preparing worktree", "LF will be
+                        # replaced by CRLF") while succeeding. Counted as
+                        # errors, they flipped a clean run to ✗ "executed
+                        # with errors". The text stays in place, in order;
+                        # whether the program failed is its exit code's
+                        # to say (LastExit on the status line).
+                        & $flushNormalBatch
+                        [void]$pipelineLines.Add($item.Exception.Message)
+                    } elseif ($item -is [System.Management.Automation.ErrorRecord]) {
                         & $flushNormalBatch
                         $errorCount++
                         # Use Exception.Message (matches the visible
@@ -1347,7 +1384,14 @@ if (-not (Test-Path Variable:global:McpTimer)) {
                 }
 
                 # Generate status line
-                $statusIcon = if ($hasErrors) { "✗" } else { "✓" }
+                # ⚠ for a run with no PowerShell error whose native program
+                # exited non-zero (LastExit): since its stderr lines are output
+                # rather than errors, this is how a failed `git` or `dotnet`
+                # shows — not as "✓ executed successfully". Not ✗: some
+                # programs exit non-zero on success (robocopy, grep finding
+                # nothing), so the code is reported for the AI to read.
+                $nativeExitOnly = -not $hasErrors -and $lastExitReport -gt 0
+                $statusIcon = if ($hasErrors) { "✗" } elseif ($nativeExitOnly) { "⚠" } else { "✓" }
                 # Syntax errors get their own status text: "executed
                 # with errors" would leave the AI unsure whether some
                 # statements ran before the failure. NOT executed is
@@ -1360,6 +1404,8 @@ if (-not (Test-Path Variable:global:McpTimer)) {
                     "NOT executed (syntax error)"
                 } elseif ($hasErrors) {
                     "executed with errors"
+                } elseif ($nativeExitOnly) {
+                    "executed with a non-zero exit code"
                 } else {
                     "executed successfully"
                 }
@@ -1548,8 +1594,12 @@ if (-not (Test-Path Variable:global:McpTimer)) {
                     try {
                         $global:McpEngineRenderingPrompt = $true
                         try { $promptText = & { prompt } } finally { $global:McpEngineRenderingPrompt = $false }
-                        $cleanPrompt = $promptText.TrimEnd(' ').TrimEnd('>')
-                        [Console]::Write("${cleanPrompt}> ")
+                        # The prompt as the prompt function returns it: the
+                        # default already ends in "> ", and a themed one
+                        # (❯, or a ">" followed by a colour reset) must not
+                        # get a second one (#64).
+                        $promptText = $promptText -join ''
+                        [Console]::Write($(if ($promptText) { $promptText } else { 'PS> ' }))
                     }
                     catch {
                         [Console]::Write("PS $((Get-Location).Path)> ")
@@ -1577,7 +1627,11 @@ if (-not (Test-Path Variable:global:McpTimer)) {
                     # Write-Host re-render that used to live here would
                     # duplicate the visible-console output line-for-line
                     # — removed.
+                    # Marks for StallWatch: how far the engine got, should a
+                    # console not come back to its prompt after a cancel.
+                    try { [PowerShell.MCP.Services.StallWatch]::Mark('command started') } catch {}
                     $streamResults = Invoke-CommandWithAllStreams -Command $cmd
+                    try { [PowerShell.MCP.Services.StallWatch]::Mark('command returned') } catch {}
 
                     # Get duration from C# ExecutionState (managed by WaitForResult)
                     $duration = [PowerShell.MCP.Services.ExecutionState]::ElapsedSeconds
@@ -1665,7 +1719,25 @@ if (-not (Test-Path Variable:global:McpTimer)) {
                         # itself (sudo writes to /dev/tty), where no tee saw it.
                         $mcpMidLine = if ($IsWindows) { [Console]::CursorLeft -gt 0 } else { $null -eq $mcpOutput -or -not [PowerShell.MCP.Services.TeeTextWriter]::AtLineStart }
                         if ($mcpMidLine) { [Console]::WriteLine() }
-                        [Console]::Write($promptText.TrimEnd(' ').TrimEnd('>') + '> ')
+                        # On Windows PSReadLine writes the prompt itself, on this line: its
+                        # ReadLine is still the one that began before the AI's command, and
+                        # it keeps where its prompt ended and what the user had typed. With
+                        # the prompt written here instead, a line typed before the command
+                        # was not drawn again once the prompt changed length (a cd), and the
+                        # next key drew it at the old prompt's column, over the new prompt —
+                        # text the user could not see, which close_console then reported as
+                        # typed (2026-12-02). InvokePrompt draws the prompt, notes where it
+                        # ends and draws the typed text after it. Elsewhere (no PSReadLine)
+                        # and if it fails, the prompt is written as before.
+                        $mcpDrawn = $false
+                        if ($IsWindows -and (Get-Module PSReadLine)) {
+                            try {
+                                $global:McpEngineRenderingPrompt = $true
+                                try { [Microsoft.PowerShell.PSConsoleReadLine]::InvokePrompt($null, [Console]::CursorTop); $mcpDrawn = $true }
+                                finally { $global:McpEngineRenderingPrompt = $false }
+                            } catch { }
+                        }
+                        if (-not $mcpDrawn) { $promptText = $promptText -join ''; [Console]::Write($(if ($promptText) { $promptText } else { 'PS> ' })) }
                     }
                     catch {
                         try {
@@ -1673,6 +1745,7 @@ if (-not (Test-Path Variable:global:McpTimer)) {
                             [Console]::Write("PS $((Get-Location).Path)> ")
                         } catch { [Console]::Write("PS> ") }
                     }
+                    try { [PowerShell.MCP.Services.StallWatch]::Mark('prompt drawn') } catch {}
 
                     # Refresh AI cwd cache so the pipe server's post-execution
                     # cwd snapshot reflects any Set-Location the pipeline did.
@@ -1688,6 +1761,7 @@ if (-not (Test-Path Variable:global:McpTimer)) {
                         $mcpOutput = try { Format-McpInterruptedOutput -Pipeline $cmd } catch { "⚠ Pipeline interrupted before completion (cancel, Ctrl+C, or exit)" }
                     }
                     [PowerShell.MCP.Services.PowerShellCommunication]::NotifyResultReady($mcpOutput)
+                    try { [PowerShell.MCP.Services.StallWatch]::Mark('result sent') } catch {}
                 }
             }
 
@@ -1703,10 +1777,13 @@ if (-not (Test-Path Variable:global:McpTimer)) {
                     # Execute command with stream capture in silent
                     # mode so the result lands in $streamResults but
                     # nothing goes to the user's terminal.
+                    # Timed here: ExecutionState's stopwatch is the last AI
+                    # command's (SetBusy starts it; a silent command never
+                    # does), so get_current_location reported that command's
+                    # duration (seen 2026-11-19: 25.28s after a Start-Sleep 25).
+                    $silentWatch = [System.Diagnostics.Stopwatch]::StartNew()
                     $streamResults = Invoke-CommandWithAllStreams -Command $silentCmd -Silent
-
-                    # Get duration from C# ExecutionState (managed by WaitForResult)
-                    $duration = [PowerShell.MCP.Services.ExecutionState]::ElapsedSeconds
+                    $duration = $silentWatch.Elapsed.TotalSeconds
 
                     # Get current location info
                     $currentLocation = @{
@@ -1742,12 +1819,16 @@ if (-not (Test-Path Variable:global:McpTimer)) {
                         $mcpOutput = try { Format-McpInterruptedOutput -Pipeline $silentCmd } catch { "⚠ Pipeline interrupted before completion (cancel, Ctrl+C, or exit)" }
                     }
                     [PowerShell.MCP.Services.PowerShellCommunication]::NotifySilentResultReady($mcpOutput)
+                    try { [PowerShell.MCP.Services.StallWatch]::Mark('silent result sent') } catch {}
                 }
             }
             } finally {
                 # Restart one-shot timer for next poll
                 # (prevents event accumulation when the main runspace is busy with a user command)
                 $global:McpTimer.Start()
+                # Only for a tick that ran something: every idle tick would
+                # push the marks that matter out of StallWatch's 32.
+                if ($cmd -or $silentCmd) { try { [PowerShell.MCP.Services.StallWatch]::Mark('tick ended, timer restarted') } catch {} }
             }
         } | Out-Null
     $global:McpTimer.Start()

@@ -144,6 +144,86 @@ public static class ExecutionState
             {
                 _startupPending = false;
             }
+
+            _lastTickUtc = _lastHeartbeat;
+
+            // A tick with no command running is the console back at its
+            // prompt: a cancelled command, if any, is over.
+            if (!_isBusy && _cancelledPipeline != null)
+            {
+                StallWatch.NoteBackAtPrompt(_cancelledAtUtc);
+                _cancelledPipeline = null;
+            }
+        }
+    }
+
+    // The engine's last idle tick (Heartbeat), not the completion heartbeat a
+    // finished command gives: how long the console has not been back at its
+    // prompt. For StallWatch.
+    private static DateTime _lastTickUtc;
+
+    /// <summary>Seconds since the engine last ticked at the prompt; -1 before the first tick.</summary>
+    public static double SecondsSinceTick
+    {
+        get { lock (_lock) { return _lastTickUtc == default ? -1 : (DateTime.UtcNow - _lastTickUtc).TotalSeconds; } }
+    }
+
+    /// <summary>
+    /// The heartbeat a finished AI command gives (see
+    /// PowerShellCommunication.NotifyResultReady): the runspace is alive, but
+    /// the console is not yet back at its prompt — that is the next tick — so
+    /// a cancelled command is not yet over.
+    /// </summary>
+    public static void CompletionHeartbeat()
+    {
+        lock (_lock)
+        {
+            _lastHeartbeat = DateTime.UtcNow;
+            _firstHeartbeatReceived = true;
+        }
+    }
+
+    // A cancel sent while an AI command was running: that command, and when.
+    // Kept until the console is back at its prompt (the first tick with no
+    // command running) or the next AI command starts. Until then a busy
+    // console is stopping that command, not running it, and a heartbeat gap is
+    // the engine not back yet, not a user command: nobody can have started one
+    // at a prompt the console has not returned to.
+    private static string? _cancelledPipeline;
+    private static DateTime _cancelledAtUtc;
+
+    /// <summary>A cancel reached a running AI command (called by the cancel request).</summary>
+    public static void NoteCancelRequested()
+    {
+        lock (_lock)
+        {
+            if (!_isBusy) return;
+            _cancelledPipeline = _currentPipeline;
+            _cancelledAtUtc = DateTime.UtcNow;
+        }
+        StallWatch.Mark("cancel requested");
+    }
+
+    /// <summary>When the cancel in <see cref="CancelledCommand"/> was made; null when there is none.</summary>
+    public static DateTime? CancelledAtUtc
+    {
+        get { lock (_lock) { return _cancelledPipeline == null ? null : _cancelledAtUtc; } }
+    }
+
+    /// <summary>
+    /// The cancelled AI command the console has not yet come back from (still
+    /// stopping while <see cref="Status"/> is busy, not back at the prompt
+    /// after it), with the seconds since the cancel; null otherwise.
+    /// </summary>
+    public static (string Pipeline, double SecondsAgo)? CancelledCommand
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _cancelledPipeline == null ? null
+                    : (_cancelledPipeline, (DateTime.UtcNow - _cancelledAtUtc).TotalSeconds);
+            }
         }
     }
 
@@ -209,6 +289,23 @@ public static class ExecutionState
         {
             _lastHeartbeat = utc;
             _firstHeartbeatReceived = true;
+        }
+    }
+
+    /// <summary>
+    /// Test hook: back to "no heartbeat yet", as in a console whose engine has
+    /// not ticked. Once any test has stamped a heartbeat, every later test in
+    /// the process sees a runspace that went quiet for as long as it has been
+    /// since then, and after 10 s a free console answers "busy (user command)"
+    /// — which a slow run reaches and a fast one does not.
+    /// </summary>
+    internal static void ResetHeartbeatForTests()
+    {
+        lock (_lock)
+        {
+            _lastHeartbeat = default;
+            _firstHeartbeatReceived = false;
+            _cancelledPipeline = null;
         }
     }
 
@@ -329,6 +426,7 @@ public static class ExecutionState
             _currentPipeline = pipeline;
             _shouldCacheOutput = false;
             _isBusy = true;
+            _cancelledPipeline = null;
             _runningForRemote = remoteEpoch != null;
             _runningEpoch = remoteEpoch ?? _remoteEpoch;
         }
@@ -619,7 +717,14 @@ public class NamedPipeServer : IDisposable
     /// <summary>
     /// Creates a Named Pipe server
     /// </summary>
-    private NamedPipeServerStream CreateNamedPipeServer()
+    private NamedPipeServerStream CreateNamedPipeServer() => CreateUserOnlyPipe(PipeName);
+
+    /// <summary>
+    /// Creates a server instance of the named pipe <paramref name="pipeName"/>
+    /// that only the current user can open: an owner-only ACL on Windows,
+    /// rw------- on the socket elsewhere. Shared with StatusPipeServer.
+    /// </summary>
+    internal static NamedPipeServerStream CreateUserOnlyPipe(string pipeName)
     {
         if (OperatingSystem.IsWindows())
         {
@@ -630,7 +735,7 @@ public class NamedPipeServer : IDisposable
                 AccessControlType.Allow));
 
             return NamedPipeServerStreamAcl.Create(
-                PipeName,
+                pipeName,
                 PipeDirection.InOut,
                 NamedPipeServerStream.MaxAllowedServerInstances,
                 PipeTransmissionMode.Byte,
@@ -641,7 +746,7 @@ public class NamedPipeServer : IDisposable
         }
 
         var pipeServer = new NamedPipeServerStream(
-            PipeName,
+            pipeName,
             PipeDirection.InOut,
             NamedPipeServerStream.MaxAllowedServerInstances,
             PipeTransmissionMode.Byte,
@@ -650,7 +755,7 @@ public class NamedPipeServer : IDisposable
         // Restrict Unix socket permissions to owner-only (rw-------)
         try
         {
-            var socketPath = Path.Combine(Path.GetTempPath(), $"CoreFxPipe_{PipeName}");
+            var socketPath = Path.Combine(Path.GetTempPath(), $"CoreFxPipe_{pipeName}");
             if (File.Exists(socketPath))
             {
                 File.SetUnixFileMode(socketPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
@@ -752,7 +857,6 @@ public class NamedPipeServer : IDisposable
             if (name == "get_status")
             {
                 var pid = System.Diagnostics.Process.GetCurrentProcess().Id;
-                var status = ExecutionState.Status;
                 // PSDrive $PWD cwd from the runspace, cached on the
                 // home thread by MCPPollingEngine's timer tick. Reading
                 // the cache here is just a property access — does NOT
@@ -792,31 +896,30 @@ public class NamedPipeServer : IDisposable
                 // proxy (connected or not): a local proxy probing it over the
                 // pipe is told so and passes it over, as it does an outdated
                 // one, instead of claiming it under the remote user's feet.
-                if (!IsRemoteRequest.Value && RemoteControl.IsActive)
+                var state = ConsoleState.Read(remoteApplies: !IsRemoteRequest.Value);
+                if (state.Kind == ConsoleStateKind.Remote)
                 {
-                    var remoteReason = RemoteControl.Describe();
+                    var remoteReason = state.RemoteReason;
                     var remoteLine = BuildStatusLine("⊘", $"Console not claimable: {remoteReason}", "Remote");
                     statusResponse = JsonSerializer.Serialize(new { pid, status = "remote", reason = remoteReason, statusLine = remoteLine, cwd, typedText, typedTextAgeSeconds = typedTextAge });
                     await SendMessageAsync(pipeServer, statusResponse + "\n\n", cancellationToken);
                     return;
                 }
-                if (status == "busy")
+                if (state.Kind is ConsoleStateKind.Running or ConsoleStateKind.AwaitingInput)
                 {
                     // Mark for caching - Proxy will use another pipe, so result won't be received
                     ExecutionState.MarkForCaching();
 
-                    var elapsed = ExecutionState.ElapsedSeconds;
-                    var runningPipeline = ExecutionState.CurrentPipeline;
-                    var truncatedPipeline = TruncatePipeline(runningPipeline);
-                    var roundedDuration = Math.Round(elapsed, 2);
+                    var truncatedPipeline = TruncatePipeline(state.Pipeline ?? "");
+                    var roundedDuration = Math.Round(state.Duration, 2);
 
                     // The command may be busy specifically because it is parked
                     // at an interactive prompt. Surface that as a distinct
                     // status so the proxy/AI can choose to answer or close it
                     // rather than treat it as a normal long-running command.
-                    if (PowerShellCommunication.IsAwaitingInput)
+                    if (state.Kind == ConsoleStateKind.AwaitingInput)
                     {
-                        var promptText = PowerShellCommunication.AwaitingPromptText;
+                        var promptText = state.PromptText;
                         var promptInfo = string.IsNullOrEmpty(promptText) ? "" : $" ({promptText})";
                         var awaitingStatusLine = BuildStatusLine("⌨", $"Console is waiting for input{promptInfo}", "AwaitingInput", truncatedPipeline, roundedDuration);
                         statusResponse = JsonSerializer.Serialize(new
@@ -834,13 +937,19 @@ public class NamedPipeServer : IDisposable
                     }
                     else
                     {
-                        var statusLine = BuildStatusLine("⧗", "Pipeline is running", "Busy", truncatedPipeline, roundedDuration);
+                        // A cancelled command unwinding (a native child still
+                        // shutting down) is busy too, but not "running".
+                        var cancelled = state.Cancelled;
+                        var statusLine = cancelled is { } c
+                            ? BuildStatusLine("⧗", $"Stopping the cancelled command (cancelled {c.SecondsAgo:F1}s ago)", "Busy", truncatedPipeline, roundedDuration)
+                            : BuildStatusLine("⧗", "Pipeline is running", "Busy", truncatedPipeline, roundedDuration);
                         statusResponse = JsonSerializer.Serialize(new
                         {
                             pid,
                             status = "busy",
                             pipeline = truncatedPipeline,
                             duration = roundedDuration,
+                            cancelledSecondsAgo = cancelled is { } cs ? Math.Round(cs.SecondsAgo, 1) : (double?)null,
                             statusLine,
                             cwd,
                             typedText,
@@ -848,16 +957,15 @@ public class NamedPipeServer : IDisposable
                         });
                     }
                 }
-                else if (status == "completed")
+                else if (state.Kind == ConsoleStateKind.Completed)
                 {
                     // Has cached output(s) - report count (Proxy will call consume_output later)
-                    var cachedOutputs = ExecutionState.PeekCachedOutputs();
                     var statusLine = BuildStatusLine("✓", "Pipeline completed (cached)", "Completed");
                     statusResponse = JsonSerializer.Serialize(new
                     {
                         pid,
                         status = "completed",
-                        cachedCount = cachedOutputs.Count,
+                        cachedCount = state.CachedCount,
                         statusLine,
                         cwd,
                         typedText,
@@ -883,21 +991,42 @@ public class NamedPipeServer : IDisposable
                             ? $"PowerShell.MCP {MCPModuleInitializer.ServerVersion} does not match proxy {requestProxyVersion}"
                         : ModuleFreshness.IsOutdated ? "PowerShell.MCP.dll was rebuilt after this console loaded it"
                         : null;
-                    if (outdatedReason != null && ExecutionState.IsRunspaceAvailable)
+                    if (outdatedReason != null && state.Kind == ConsoleStateKind.Ready)
                     {
                         var statusLine = BuildStatusLine("⊘", $"Console not claimable: {outdatedReason}", "Outdated");
                         ExecutionState.NoteOutdated(outdatedReason);
                         statusResponse = JsonSerializer.Serialize(new { pid, status = "outdated", reason = outdatedReason, statusLine, cwd, typedText, typedTextAgeSeconds = typedTextAge });
                     }
-                    else if (ExecutionState.IsRunspaceAvailable)
+                    else if (state.Kind == ConsoleStateKind.Ready)
                     {
                         var statusLine = BuildStatusLine("●", "Console ready", "Standby");
                         statusResponse = JsonSerializer.Serialize(new { pid, status = "standby", statusLine, cwd, typedText, typedTextAgeSeconds = typedTextAge });
                     }
+                    else if (state is { Kind: ConsoleStateKind.CancelUnwinding, Cancelled: { } cancelled })
+                    {
+                        // No heartbeat, but the console has not been back at its
+                        // prompt since a cancelled command: not a user command.
+                        var quietFor = Math.Round(state.Duration, 2);
+                        var cancelledPipeline = TruncatePipeline(cancelled.Pipeline);
+                        var statusLine = BuildStatusLine("⧗", $"Not back at its prompt since the cancelled command (cancelled {cancelled.SecondsAgo:F1}s ago)", "Busy", cancelledPipeline, quietFor);
+                        statusResponse = JsonSerializer.Serialize(new
+                        {
+                            pid,
+                            status = "busy",
+                            reason = "cancelled_command",
+                            pipeline = cancelledPipeline,
+                            duration = quietFor,
+                            cancelledSecondsAgo = Math.Round(cancelled.SecondsAgo, 1),
+                            statusLine,
+                            cwd,
+                            typedText,
+                            typedTextAgeSeconds = typedTextAge
+                        });
+                    }
                     else
                     {
                         // Runspace is busy with user command (no heartbeat received recently)
-                        var userDuration = Math.Round(ExecutionState.UserCommandElapsedSeconds, 2);
+                        var userDuration = Math.Round(state.Duration, 2);
                         var statusLine = BuildStatusLine("⧗", "User command running", "Busy", "(user command)", userDuration);
                         statusResponse = JsonSerializer.Serialize(new
                         {
@@ -929,6 +1058,19 @@ public class NamedPipeServer : IDisposable
                     status = "success"
                 });
                 await SendOrKeepAsync(pipeServer, header + "\n\n" + combinedOutput, combinedOutput, cancellationToken);
+                return;
+            }
+
+            // running_output: what the AI command running now has shown so far
+            // (RunningOutput), read without touching the runspace or the
+            // command. close_console asks for it just before it kills a busy
+            // console (#61). running is false when no AI command is running.
+            if (name == "running_output")
+            {
+                var pid = System.Diagnostics.Process.GetCurrentProcess().Id;
+                var text = RunningOutput.Snapshot();
+                var header = JsonSerializer.Serialize(new { pid, status = "success", running = text != null });
+                await SendMessageAsync(pipeServer, header + "\n\n" + (text ?? ""), cancellationToken);
                 return;
             }
 
@@ -980,18 +1122,28 @@ public class NamedPipeServer : IDisposable
                 // stop ends the direct child, and a grandchild it orphans
                 // (bash -c '… sleep') is then no longer found under pwsh — yet
                 // still holds the output pipe the pipeline waits on.
+                // On Windows the command's processes are listed too: a native
+                // command can outlive the CTRL_C_EVENT, and PowerShell waits for
+                // it, so those still running 2 s later are ended (EndSurvivors)
+                // and named in the reply.
                 var busy = ExecutionState.Status == "busy";
                 var ctrlC = false;
                 var stoppedPipeline = false;
-                var natives = OperatingSystem.IsWindows() || !busy ? null : ConsoleControl.CommandProcesses();
+                var natives = !busy ? null : ConsoleControl.CommandProcesses();
+                IReadOnlyList<string> ended = [];
+                if (busy) ExecutionState.NoteCancelRequested();
                 if (OperatingSystem.IsWindows()) ctrlC = ConsoleControl.SendCtrlC();
                 if (busy)
                 {
                     stoppedPipeline = ConsoleControl.StopRunningPipeline();
                     ConsoleControl.EnsurePollTimerArmed();
                 }
-                if (natives != null) ctrlC = ConsoleControl.Interrupt(natives);
-                var resp = JsonSerializer.Serialize(new { pid, status = (ctrlC || stoppedPipeline) ? "success" : "error" });
+                if (natives != null)
+                {
+                    if (OperatingSystem.IsWindows()) ended = ConsoleControl.EndSurvivors(natives);
+                    else ctrlC = ConsoleControl.Interrupt(natives);
+                }
+                var resp = JsonSerializer.Serialize(new { pid, status = (ctrlC || stoppedPipeline) ? "success" : "error", ended });
                 await SendMessageAsync(pipeServer, resp, cancellationToken);
                 return;
             }
@@ -1022,8 +1174,9 @@ ACTION REQUIRED: Update your MCP client configuration
 - For JSON config, use escaped path: {escapedPath}
 
 QUICKFIX: Run one of these in PowerShell 7 to update automatically:
-- Claude Code:    Register-PwshToClaudeCode
-- Claude Desktop: Register-PwshToClaudeDesktop
+- Claude Code:    Add-PwshMcp ClaudeCode
+- Claude Desktop: Add-PwshMcp ClaudeDesktop
+- OpenCode:       Add-PwshMcp OpenCode
 
 Or manually: Run 'Get-MCPProxyPath -Escape' to get the path for JSON configuration.
 
@@ -1042,8 +1195,9 @@ ACTION REQUIRED: Update your MCP client configuration
 - Executable path: {proxyExePath}
 
 QUICKFIX: Run one of these in PowerShell 7 to update automatically:
-- Claude Code:    Register-PwshToClaudeCode
-- Claude Desktop: Register-PwshToClaudeDesktop
+- Claude Code:    Add-PwshMcp ClaudeCode
+- Claude Desktop: Add-PwshMcp ClaudeDesktop
+- OpenCode:       Add-PwshMcp OpenCode
 
 Or manually: Run 'Get-MCPProxyPath' to get the path for MCP client configuration.
 
@@ -1085,6 +1239,7 @@ Please provide how to update the MCP client configuration to the user.";
                 string? cwd;
                 try { cwd = ExecutionState.CurrentAiCwd ?? System.IO.Directory.GetCurrentDirectory(); }
                 catch { cwd = null; }
+                var cancelled = ExecutionState.CancelledCommand;
                 var busyResponse = JsonSerializer.Serialize(new
                 {
                     pid,
@@ -1092,6 +1247,7 @@ Please provide how to update the MCP client configuration to the user.";
                     reason = "mcp_command",
                     pipeline = runningPipeline,
                     duration = Math.Round(elapsed, 2),
+                    cancelledSecondsAgo = cancelled is { } c ? Math.Round(c.SecondsAgo, 1) : (double?)null,
                     cwd
                 });
 
@@ -1139,15 +1295,30 @@ Please provide how to update the MCP client configuration to the user.";
                     string? cwd;
                     try { cwd = ExecutionState.CurrentAiCwd ?? System.IO.Directory.GetCurrentDirectory(); }
                     catch { cwd = null; }
-                    var busyResponse = JsonSerializer.Serialize(new
-                    {
-                        pid,
-                        status = "busy",
-                        reason = "user_command",
-                        pipeline = "(user command)",
-                        duration = Math.Round(userCmdElapsed, 2),
-                        cwd
-                    });
+                    // Not back at its prompt since a cancelled command: the
+                    // engine has not resumed, and no user can have started a
+                    // command (see ExecutionState.CancelledCommand).
+                    var cancelled = ExecutionState.CancelledCommand;
+                    var busyResponse = cancelled is { } c
+                        ? JsonSerializer.Serialize(new
+                        {
+                            pid,
+                            status = "busy",
+                            reason = "cancelled_command",
+                            pipeline = TruncatePipeline(c.Pipeline),
+                            duration = Math.Round(userCmdElapsed, 2),
+                            cancelledSecondsAgo = Math.Round(c.SecondsAgo, 1),
+                            cwd
+                        })
+                        : JsonSerializer.Serialize(new
+                        {
+                            pid,
+                            status = "busy",
+                            reason = "user_command",
+                            pipeline = "(user command)",
+                            duration = Math.Round(userCmdElapsed, 2),
+                            cwd
+                        });
                     await SendMessageAsync(pipeServer, busyResponse, cancellationToken);
                     return;
                 }
@@ -1414,7 +1585,11 @@ Please provide how to update the MCP client configuration to the user.";
     {
         try
         {
-            var title = ConsoleTitle.Decorate(parameters.GetProperty("title").GetString() ?? "");
+            var requested = parameters.GetProperty("title").GetString() ?? "";
+            // The proxy names a console only through here, and only once: kept
+            // for Get-MCPOwner even when the title cannot be set right now.
+            ConsoleTitle.RememberName(requested);
+            var title = ConsoleTitle.Decorate(requested);
             var escapedTitle = title.Replace("'", "''");
             if (!ExecutionState.WaitForHeartbeat())
                 return "{\"success\":false,\"error\":\"busy\"}";
@@ -1463,8 +1638,9 @@ Please provide how to update the MCP client configuration to the user.";
             ? timeoutElement.GetInt32()
             : 170;
 
-        // Clamp to valid range
-        timeoutSeconds = Math.Clamp(timeoutSeconds, 0, 170);
+        // Clamp to valid range: the proxy's hard maximum (TimeoutCeiling.HardMaxSeconds,
+        // 30 minutes for a client that moves a long call to the background)
+        timeoutSeconds = Math.Clamp(timeoutSeconds, 0, 1800);
 
         // Extract variables if present
         Dictionary<string, string>? variables = null;

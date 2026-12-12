@@ -15,13 +15,13 @@ public class PowerShellTools
     /// <summary>
     /// Finds a ready pipe. Delegates to PipeDiscoveryService.
     /// </summary>
-    private static async Task<(string? readyPipeName, bool consoleSwitched, IReadOnlyList<string> closedConsoleMessages, string? allPipesStatusInfo, string? liveCwd, string? activeNotFree)> FindReadyPipeAsync(
+    private static async Task<(string? readyPipeName, bool consoleSwitched, IReadOnlyList<string> closedConsoleMessages, string? allPipesStatusInfo, string? liveCwd, string? activeNotFree, bool aiResultCached)> FindReadyPipeAsync(
         IPipeDiscoveryService pipeDiscoveryService,
         string agentId,
         CancellationToken cancellationToken)
     {
         var result = await pipeDiscoveryService.FindReadyPipeAsync(agentId, cancellationToken);
-        return (result.ReadyPipeName, result.ConsoleSwitched, result.ClosedConsoleMessages, result.AllPipesStatusInfo, result.LiveCwd, result.ActiveNotFree);
+        return (result.ReadyPipeName, result.ConsoleSwitched, result.ClosedConsoleMessages, result.AllPipesStatusInfo, result.LiveCwd, result.ActiveNotFree, result.AiResultCached);
     }
 
     /// <summary>
@@ -117,9 +117,13 @@ public class PowerShellTools
     }
 
     /// <summary>
-    /// Sets the console window title if not already set
+    /// Sets the console window title if not already set. A console gets its name
+    /// here exactly once: when this proxy started it (<paramref name="launched"/>,
+    /// from StartConsoleInternal) or when it took over an unnamed console (a
+    /// user's Import-Module, a prior session's). Either way the user is told,
+    /// through the AI, which console it now works in (see TakeUserReportBlock).
     /// </summary>
-    private static async Task SetConsoleTitleAsync(IPowerShellService powerShellService, string pipeName, CancellationToken cancellationToken)
+    private static async Task SetConsoleTitleAsync(IPowerShellService powerShellService, string pipeName, string agentId, CancellationToken cancellationToken, bool launched = false)
     {
         var pid = ConsoleSessionManager.GetPidFromPipeName(pipeName);
         if (pid == null) return;
@@ -127,6 +131,22 @@ public class PowerShellTools
         var title = ConsoleSessionManager.Instance.TryAssignNameToPid(pid.Value);
         if (title == null) return;
         await powerShellService.SetWindowTitleAsync(pipeName, title, cancellationToken);
+        ConsoleSessionManager.Instance.QueueUserReport(agentId, launched
+            ? $"Started a new console {title}."
+            : $"Named an existing console {title} and attached to it.");
+    }
+
+    /// <summary>
+    /// The 📣 block for the agent's queued reports, or null when there are none.
+    /// The user watches the consoles but cannot tell from them which one the AI
+    /// is working in, so passing these on is required, not optional.
+    /// </summary>
+    internal static string? TakeUserReportBlock(string agentId)
+    {
+        var reports = ConsoleSessionManager.Instance.TakeUserReports(agentId);
+        if (reports.Count == 0) return null;
+        return "📣 Required: tell the user this in your reply, in their language (they cannot otherwise tell which console you work in): "
+            + string.Join(" ", reports);
     }
 
     /// <summary>
@@ -144,7 +164,7 @@ public class PowerShellTools
         var escaped = message.Replace("'", "''");
         await powerShellService.ExecuteSilentAsync(
             pipeName,
-            $"[Console]::WriteLine(); [Console]::WriteLine(); Write-Host '{escaped}' -ForegroundColor Green; [Console]::WriteLine(); try {{ $p = & {{ prompt }}; [Console]::Write($p.TrimEnd(' ').TrimEnd('>') + '> ' + \"`e[0K\") }} catch {{ [Console]::Write(\"PS $((Get-Location).Path)> `e[0K\") }}",
+            $"[Console]::WriteLine(); [Console]::WriteLine(); Write-Host '{escaped}' -ForegroundColor Green; [Console]::WriteLine(); try {{ $p = (& {{ prompt }}) -join ''; if (-not $p) {{ $p = 'PS> ' }}; [Console]::Write($p + \"`e[0K\") }} catch {{ [Console]::Write(\"PS $((Get-Location).Path)> `e[0K\") }}",
             cancellationToken);
     }
 
@@ -184,6 +204,10 @@ public class PowerShellTools
     /// </summary>
     private static string PrependAgentIdNoticeIfNew(string body, bool isNewlyAllocated, string agentId)
     {
+        // Every return path of a console tool comes through here, so this is also
+        // where the queued 📣 console reports are guaranteed to reach the AI.
+        var report = TakeUserReportBlock(agentId);
+        if (report != null) body = $"{report}\n\n{body}";
         if (!isNewlyAllocated) return body;
         return $"🔑 Your agent_id is: {agentId} — pass this in all subsequent tool calls.\n\n{body}";
     }
@@ -207,7 +231,7 @@ public class PowerShellTools
             return Wrap(error);
 
         // Find a ready pipe
-        var (readyPipeName, consoleSwitched, closedConsoleMessages, allPipesStatusInfo, liveCwd, activeNotFree) = await FindReadyPipeAsync(pipeDiscoveryService, agentId, cancellationToken);
+        var (readyPipeName, consoleSwitched, closedConsoleMessages, allPipesStatusInfo, liveCwd, activeNotFree, _) = await FindReadyPipeAsync(pipeDiscoveryService, agentId, cancellationToken);
 
         if (readyPipeName == null)
         {
@@ -232,7 +256,7 @@ public class PowerShellTools
             // "#PID ____" until some other tool that handles consoleSwitched runs.
             if (consoleSwitched)
             {
-                await SetConsoleTitleAsync(powerShellService, readyPipeName, cancellationToken);
+                await SetConsoleTitleAsync(powerShellService, readyPipeName, agentId, cancellationToken);
                 await ShowClaimNoticeAsync(powerShellService, readyPipeName, null, cancellationToken);
             }
 
@@ -260,11 +284,20 @@ public class PowerShellTools
             // Collect completed outputs and busy status info from other pipes
             var (completedOutputs, busyStatusInfo) = await CollectAllCachedOutputsAsync(pipeDiscoveryService, agentId, readyPipeName, cancellationToken);
 
-            // Build response: closedConsoles + busyStatusInfo + completedOutputs + agentId info + result
+            // The active console was passed over for another of the agent's
+            // consoles: say so, as execute_command does. Only the branch that
+            // starts a new console said it (seen 2026-11-19: the location came
+            // from another console with no word on why).
+            var switchNotice = activeNotFree != null && newSessionNotice == null
+                ? $"ℹ️ Switched to existing console {GetConsoleName(readyPipeName)}. {NotFreeClause(activeNotFree)}"
+                : null;
+
+            // Build response: closedConsoles + busyStatusInfo + switch notice + completedOutputs + agentId info + result
             return Wrap(PipelineHelper.JoinBlocks(
                 string.Join("\n", closedConsoleMessages),
                 newSessionNotice,
                 busyStatusInfo,
+                switchNotice,
                 completedOutputs,
                 result));
         }
@@ -298,7 +331,10 @@ public class PowerShellTools
         if (ack == null || ack.Status != "success")
             return Wrap($"Cancel request to console {GetConsoleName(pipeName)} failed or was not acknowledged. The console may have already finished or been closed.");
 
-        return Wrap($"✓ Interrupt sent to console {GetConsoleName(pipeName)} (Ctrl+C + pipeline stop). A running PowerShell pipeline or native CLI should now be stopped and the console back to ready; a command stuck in a non-cooperative blocking call may still be running (use close_console). Call execute_command (or get_current_location) to confirm and to drain any output the cancelled command produced.");
+        var endedNote = ack.Ended is { Count: > 0 }
+            ? $" Still running 2 s after the Ctrl+C, so ended: {string.Join(", ", ack.Ended)} — anything it was writing may be incomplete."
+            : "";
+        return Wrap($"✓ Interrupt sent to console {GetConsoleName(pipeName)} (Ctrl+C + pipeline stop).{endedNote} A running PowerShell pipeline or native CLI should now be stopped and the console back to ready; a command stuck in a non-cooperative blocking call may still be running (use close_console). Call execute_command (or get_current_location) to confirm and to drain any output the cancelled command produced.");
     }
 
     /// <summary>
@@ -340,7 +376,7 @@ public class PowerShellTools
     }
 
     [McpServerTool]
-    [Description(@"Forcibly close (kill) a PowerShell console by its PID. Use to abandon a console paused at an interactive prompt (see the awaiting-input notice) or stuck on a runaway command. The PID is the number shown in tool output as '#<pid> <name>'. Only consoles owned by this session can be closed. Any undrained output the console still holds from an already-finished command — including on a busy console that is running a new command while an earlier result sits uncollected — is harvested and returned in this response before the console is killed. The next command auto-starts a fresh console.
+    [Description(@"Forcibly close (kill) a PowerShell console by its PID. Use to abandon a console paused at an interactive prompt (see the awaiting-input notice) or stuck on a runaway command. The PID is the number shown in tool output as '#<pid> <name>'. Only consoles owned by this session can be closed. Any undrained output the console still holds from an already-finished command — including on a busy console that is running a new command while an earlier result sits uncollected — is harvested and returned in this response before the console is killed, and so is what a command still running there has shown so far. The next command auto-starts a fresh console.
 
 If the target has unsubmitted text at its prompt, a human is typing in it: the first call REFUSES, closes nothing, and leaves its pending output untouched. Call close_console for the same pid again to close it anyway — the retry is the confirmation, so only repeat it if you actually intend to kill a console someone is using. A console that is merely awaiting_input (a program waiting on Read-Host, not a human mid-keystroke) closes on the first call as usual.")]
     public static async Task<string> CloseConsole(
@@ -387,6 +423,7 @@ If the target has unsubmitted text at its prompt, a human is typing in it: the f
         bool probeOk = false;
         bool typedText = false;
         double sampleAge = -1;
+        GetStatusResponse? status = null;
         try
         {
             var st = await powerShellService.GetStatusFromPipeAsync(pipeName, cancellationToken);
@@ -395,6 +432,7 @@ If the target has unsubmitted text at its prompt, a human is typing in it: the f
                 probeOk = true;
                 typedText = st.TypedText;
                 sampleAge = st.TypedTextAgeSeconds;
+                status = st;
             }
         }
         catch (Exception ex)
@@ -440,6 +478,27 @@ If the target has unsubmitted text at its prompt, a human is typing in it: the f
             Console.Error.WriteLine($"[WARN] CloseConsole drain for #{pid} failed: {ex.Message}");
         }
 
+        // The command the close is about to end never finishes, so its result
+        // is never built: what it has shown so far is read now, or it dies
+        // with the process (#61). Often that is what tells the AI why it hung.
+        // Read from the pipe thread, which answers while the command runs; a
+        // console that does not answer in time is closed anyway.
+        string? runningOutput = null;
+        if (status?.Status is "busy" or "awaiting_input")
+        {
+            try
+            {
+                var shown = await powerShellService.ReadRunningOutputFromPipeAsync(pipeName, cancellationToken)
+                    .WaitAsync(RunningOutputTimeout, cancellationToken);
+                if (shown != null)
+                    runningOutput = FormatRunningOutput(status.Pipeline, shown);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                Console.Error.WriteLine($"[WARN] CloseConsole running output for #{pid} failed: {ex.Message}");
+            }
+        }
+
         try
         {
             System.Diagnostics.Process.GetProcessById(pid).Kill();
@@ -458,7 +517,25 @@ If the target has unsubmitted text at its prompt, a human is typing in it: the f
 
         return Wrap(PipelineHelper.JoinBlocks(
             drainedOutput,
+            runningOutput,
             $"✓ Closed console #{pid}. The next command will auto-start a fresh console."));
+    }
+
+    private static readonly TimeSpan RunningOutputTimeout = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// What the command close_console ended had shown, under its own heading so
+    /// it is not taken for a finished result. "In its console": output that
+    /// PowerShell had not written yet is not there — chiefly a table, which
+    /// Out-Host holds back until more objects arrive or the pipeline ends.
+    /// </summary>
+    internal static string FormatRunningOutput(string? pipeline, string shown)
+    {
+        var heading = "⚠ What the command still running had shown in its console when the console was closed";
+        if (!string.IsNullOrEmpty(pipeline)) heading += $" | Pipeline: {pipeline}";
+        return string.IsNullOrWhiteSpace(shown)
+            ? heading + "\nIt had shown nothing."
+            : heading + "\n" + shown;
     }
 
     /// <summary>
@@ -595,8 +672,8 @@ Rare: git, node, npm, python, dotnet, curl, ssh are unaffected; programs that pr
         McpServer mcpServer,
         [Description("The PowerShell command or pipeline to execute. Multi-line commands (if, loops, try-catch, etc.) are supported.")]
         string pipeline,
-        [Description("Timeout in seconds (default: 170). Automatically capped to what the connected MCP client is known to wait for, so a longer value is silently reduced. On timeout, execution continues in background and result is cached for retrieval on next tool call. PowerShell host prompts (Read-Host, Get-Credential, a missing mandatory parameter) return control immediately as awaiting_input regardless of this value. Use 0 for native CLIs that wait on stdin (e.g., cmd /c pause, ssh, npm login) so the call returns at once instead of waiting out the timeout.")]
-        int timeout_seconds = 170,
+        [Description("Timeout in seconds (default: as long as the connected MCP client is known to wait — up to 30 minutes for a client that moves a long call to the background and delivers its result when it ends, as Claude Code does). Automatically capped to that, so a longer value is silently reduced. On timeout, execution continues in background and result is cached for retrieval on next tool call. PowerShell host prompts (Read-Host, Get-Credential, a missing mandatory parameter) return control immediately as awaiting_input regardless of this value. Use 0 for native CLIs that wait on stdin (e.g., cmd /c pause, ssh, npm login) so the call returns at once instead of waiting out the timeout.")]
+        int timeout_seconds = TimeoutCeiling.UseCeiling,
         [Description("Literal string value injected as $var1 in the pipeline, bypassing the PowerShell parser.")]
         string? var1 = null,
         [Description("Literal string value injected as $var2 in the pipeline, bypassing the PowerShell parser.")]
@@ -622,7 +699,7 @@ Rare: git, node, npm, python, dotnet, curl, ssh are unaffected; programs that pr
         // How long we may block before the DLL has to hand back a timeout
         // depends on how long THIS client is willing to wait, which we can
         // only infer from the identity it gave in the MCP handshake.
-        TimeoutCeiling.ObserveClient(mcpServer?.ClientInfo?.Name);
+        TimeoutCeiling.ObserveClient(mcpServer?.ClientInfo?.Name, mcpServer?.ClientInfo?.Version);
 
         // Build the variables dictionary from the var1…var8 slots. Numbered
         // slots rather than an array: $var3 reads unambiguously in a pipeline
@@ -679,13 +756,14 @@ Rare: git, node, npm, python, dotnet, curl, ssh are unaffected; programs that pr
         AgentIdBox? agentIdBox,
         System.Diagnostics.Stopwatch callClock,
         CancellationToken cancellationToken,
-        CallOutcome? outcome = null)
+        CallOutcome? outcome = null,
+        bool autoRouteRetry = false)
     {
         // Clamp to the ceiling in force for the connected client (see
         // TimeoutCeiling): blocking past what the client will wait for turns
         // a completed pipeline's output into something only a cancellation
         // notification can rescue.
-        timeout_seconds = TimeoutCeiling.Clamp(timeout_seconds, 0);
+        timeout_seconds = TimeoutCeiling.Clamp(TimeoutCeiling.Requested(timeout_seconds), 0);
 
         var var1 = parsedVariables?.GetValueOrDefault("var1");
         var var2 = parsedVariables?.GetValueOrDefault("var2");
@@ -696,14 +774,27 @@ Rare: git, node, npm, python, dotnet, curl, ssh are unaffected; programs that pr
         // console that an undelivered response gets stashed on.
         if (agentIdBox != null) agentIdBox.Value = agentId;
         // Wrap every return so the 🔑 notice can never be dropped on a sub-agent's
-        // first call regardless of which branch builds the response.
-        string Wrap(string r) => PrependAgentIdNoticeIfNew(r, isNewlyAllocated, agentId);
+        // first call regardless of which branch builds the response. It also
+        // puts in front, once, the earlier result drained from this console
+        // before the location check (see below): that result is older than
+        // anything this call produces, so it comes first, whichever branch returns.
+        // The busy auto-route's retry (autoRouteRetry) leaves the 📣 reports to
+        // the outer call, which puts its own blocks in front of this answer: taken
+        // here, the 📣 line landed in the middle of the response (seen 2026-11-19).
+        string? drainedBeforeRun = null;
+        string Wrap(string r)
+        {
+            var earlier = drainedBeforeRun;
+            drainedBeforeRun = null;
+            var body = PipelineHelper.JoinBlocks(earlier, r);
+            return autoRouteRetry ? body : PrependAgentIdNoticeIfNew(body, isNewlyAllocated, agentId);
+        }
         if (resolveError != null)
             return Wrap(resolveError);
 
         var sessionManager = ConsoleSessionManager.Instance;
         // Find a ready pipe
-        var (readyPipeName, consoleSwitched, closedConsoleMessages, allPipesStatusInfo, liveCwd, activeNotFree) = await FindReadyPipeAsync(pipeDiscoveryService, agentId, cancellationToken);
+        var (readyPipeName, consoleSwitched, closedConsoleMessages, allPipesStatusInfo, liveCwd, activeNotFree, aiResultCached) = await FindReadyPipeAsync(pipeDiscoveryService, agentId, cancellationToken);
 
         // The startup notice surfaces "spawned a new console" / "switched
         // to a sibling" context to the AI. A spawn or switch runs the
@@ -746,7 +837,7 @@ Rare: git, node, npm, python, dotnet, curl, ssh are unaffected; programs that pr
                 return Wrap("Failed to acquire newly-started console pipe.");
             }
 
-            await SetConsoleTitleAsync(powerShellService, readyPipeName, cancellationToken);
+            await SetConsoleTitleAsync(powerShellService, readyPipeName, agentId, cancellationToken);
 
             // Probe the new console for its live cwd — fresh pwsh starts at
             // home, but a future StartConsoleInternal might honor an explicit
@@ -763,7 +854,7 @@ Rare: git, node, npm, python, dotnet, curl, ssh are unaffected; programs that pr
             // Console switched (active died → sibling owned pipe, or
             // unowned pipe claimed). Set the title and fall through; the
             // location check below decides whether the pipeline runs there.
-            await SetConsoleTitleAsync(powerShellService, readyPipeName, cancellationToken);
+            await SetConsoleTitleAsync(powerShellService, readyPipeName, agentId, cancellationToken);
             await ShowClaimNoticeAsync(powerShellService, readyPipeName, null, cancellationToken);
             startupNotice = $"ℹ️ Switched to existing console {GetConsoleName(readyPipeName)}."
                 + (activeNotFree != null ? " " + NotFreeClause(activeNotFree) : "");
@@ -814,6 +905,25 @@ Rare: git, node, npm, python, dotnet, curl, ssh are unaffected; programs that pr
         // switched to or attached to: an older console's record is where the AI
         // was before it moved on, not where it is now.
         var cwdPid = ConsoleSessionManager.GetPidFromPipeName(readyPipeName);
+        // The console still holds the result of an AI pipeline that outran its
+        // timeout and finished (or was cancelled) since. Drain it now, before
+        // the check: where that pipeline ended — its status line's Location —
+        // is the AI's place, so a `cd` inside it is not taken for one typed in
+        // the console (the check used to refuse the next command over it). A
+        // `cd` typed after that pipeline ended is still caught. The drained
+        // result goes out in front of whatever this call returns (Wrap), so it
+        // is never held back by a refusal and stays in time order.
+        if (aiResultCached && !newConsole && readyPipeName != null)
+        {
+            var drained = await powerShellService.ConsumeOutputFromPipeAsync(readyPipeName, cancellationToken);
+            if (!string.IsNullOrEmpty(drained))
+            {
+                drainedBeforeRun = drained;
+                var endedAt = PipelineHelper.LastResultLocation(drained);
+                if (endedAt != null && cwdPid.HasValue)
+                    sessionManager.SetLastAiCwd(agentId, cwdPid.Value, endedAt);
+            }
+        }
         var consoleAiCwd = cwdPid.HasValue ? sessionManager.GetLastAiCwd(cwdPid.Value) : null;
         var agentAiCwd = sessionManager.GetSessionLastAiCwd(agentId);
         var expectedCwd = newConsole ? agentAiCwd ?? consoleAiCwd : consoleAiCwd ?? agentAiCwd;
@@ -881,7 +991,7 @@ Rare: git, node, npm, python, dotnet, curl, ssh are unaffected; programs that pr
                                 // Mark this pipe as busy for tracking
                                 if (jsonResponse.Pid > 0) sessionManager.MarkPipeBusy(agentId, jsonResponse.Pid);
 
-                                if (jsonResponse.Reason == "user_command" || jsonResponse.Reason == "mcp_command")
+                                if (jsonResponse.Reason is "user_command" or "mcp_command" or PipeStatus.CancelledCommand)
                                 {
                                     // Auto-route: spawn a new console at AI's intended cwd and
                                     // re-run the pipeline there in the same tool call. Pre-fix
@@ -922,7 +1032,7 @@ Rare: git, node, npm, python, dotnet, curl, ssh are unaffected; programs that pr
                                     var activeAfterBusy = sessionManager.GetActivePipeName(agentId);
                                     if (activeAfterBusy != null)
                                     {
-                                        await SetConsoleTitleAsync(powerShellService, activeAfterBusy, cancellationToken);
+                                        await SetConsoleTitleAsync(powerShellService, activeAfterBusy, agentId, cancellationToken);
                                     }
 
                                     var newConsoleName = GetConsoleName(activeAfterBusy);
@@ -957,7 +1067,8 @@ Rare: git, node, npm, python, dotnet, curl, ssh are unaffected; programs that pr
                                         agentIdBox: null,
                                         callClock: callClock,
                                         cancellationToken: cancellationToken,
-                                        outcome: retryOutcome);
+                                        outcome: retryOutcome,
+                                        autoRouteRetry: true);
                                     if (outcome != null && retryOutcome.NotExecuted) outcome.NotExecuted = true;
 
                                     // Surface the auto-route notice + closed-console
@@ -968,13 +1079,27 @@ Rare: git, node, npm, python, dotnet, curl, ssh are unaffected; programs that pr
                                     // recursive call delivers the actual pipeline output and
                                     // the AI no longer needs the OS / drive-list block to
                                     // verify cwd because we already preserved it.
+                                    // What the source console was doing, said as it
+                                    // is: a cancelled command is neither "user_command"
+                                    // nor one still running as such.
+                                    var busyWith = jsonResponse.CancelledSecondsAgo is double cancelledAgo
+                                        ? jsonResponse.Reason == PipeStatus.CancelledCommand
+                                            ? $"not back at its prompt yet after the command cancelled {cancelledAgo:F1}s ago"
+                                            : $"still stopping the command cancelled {cancelledAgo:F1}s ago"
+                                        : $"busy with {jsonResponse.Reason}";
+                                    // The source console the pipeline did NOT run on. The
+                                    // retry's own harvest lists it too (another console
+                                    // there), with a fresher status: added here as well,
+                                    // it showed twice, 10 s and 14 s old (seen 2026-11-19).
+                                    var sourceBlock = jsonResponse.Pid > 0 && retryResult.Contains($"#{jsonResponse.Pid} ", StringComparison.Ordinal)
+                                        ? null
+                                        : PipelineHelper.MarkOtherConsole(FormatBusyStatus(jsonResponse));
                                     return Wrap(PipelineHelper.JoinBlocks(
                                         string.Join("\n", closedConsoleMessages),
-                                        // The source console the pipeline did NOT run on.
-                                        PipelineHelper.MarkOtherConsole(FormatBusyStatus(jsonResponse)),
+                                        sourceBlock,
                                         retryOutcome.NotExecuted
-                                            ? $"ℹ️ Source console busy with {jsonResponse.Reason}; started {newConsoleName} at {startLoc}."
-                                            : $"ℹ️ Auto-routed to {newConsoleName} at {startLoc} (source console busy with {jsonResponse.Reason}). Pipeline executed automatically — no re-send needed.",
+                                            ? $"ℹ️ Source console {busyWith}; started {newConsoleName} at {startLoc}."
+                                            : $"ℹ️ Auto-routed to {newConsoleName} at {startLoc} (source console {busyWith}). Pipeline executed automatically — no re-send needed.",
                                         retryResult));
                                 }
                                 break;
@@ -1102,7 +1227,7 @@ Rare: git, node, npm, python, dotnet, curl, ssh are unaffected; programs that pr
                                 // pre-execution cwd (the location check guarantees it
                                 // matches the AI's last cwd), jsonResponse.Cwd
                                 // the post-execution one.
-                                var redundantCdHint = PipelineHelper.CheckRedundantLeadingCd(pipeline, liveCwd, jsonResponse.Cwd);
+                                var redundantCdHint = PipelineHelper.CheckRedundantLeadingCd(pipeline, liveCwd, jsonResponse.Cwd, newConsole);
                                 // Nested `pwsh -Command` / `-File` hint: judged on
                                 // the AI's own pipeline as well, deduped per agent.
                                 var nestedPwshHint = PipelineHelper.CheckNestedPwsh(pipeline, agentId);
@@ -1144,12 +1269,12 @@ Rare: git, node, npm, python, dotnet, curl, ssh are unaffected; programs that pr
         {
             Console.Error.WriteLine($"[ERROR] ExecuteCommand failed: {ex.Message}");
             // Detect and report closed consoles (the failed pipe + any others)
-            var failedLine = "  - " + DescribeClosedPipe(agentId, readyPipeName);
+            var failedLine = DescribeClosedPipe(agentId, readyPipeName);
             sessionManager.ClearDeadPipe(agentId, readyPipeName);
             var otherClosed = pipeDiscoveryService.DetectClosedConsoles(agentId);
             var closedMessages = new List<string> { failedLine };
             closedMessages.AddRange(otherClosed);
-            return Wrap($"Command execution failed: {ex.Message}\n{string.Join("\n", closedMessages)}\nPlease try again. A new console will be started automatically if needed.");
+            return Wrap($"Command execution failed: {ex.Message}\n{string.Join("\n", closedMessages)}\nIf the user closed the console while this command ran, they may have done it to stop this command: do not run it again before asking the user. Otherwise, try again; a new console will be started automatically if needed.");
         }
     }
 
@@ -1167,7 +1292,7 @@ Rare: git, node, npm, python, dotnet, curl, ssh are unaffected; programs that pr
         bool is_subagent = false,
         CancellationToken cancellationToken = default)
     {
-        TimeoutCeiling.ObserveClient(mcpServer?.ClientInfo?.Name);
+        TimeoutCeiling.ObserveClient(mcpServer?.ClientInfo?.Name, mcpServer?.ClientInfo?.Version);
 
         // Same delivery guard as execute_command: this tool's whole job is to
         // drain caches, so a response the client no longer listens for takes
@@ -1228,8 +1353,7 @@ Rare: git, node, npm, python, dotnet, curl, ssh are unaffected; programs that pr
         // If any previously busy pipe was closed, collect all cached outputs and return
         if (closedConsoleMessages.Count > 0)
         {
-            var (completedOutput, busyStatusInfo) = await CollectAllCachedOutputsAsync(pipeDiscoveryService, agentId, null, cancellationToken);
-            return BuildWaitResponse(closedConsoleMessages, completedOutput, busyStatusInfo);
+            return await CollectWaitResponseAsync(pipeDiscoveryService, agentId, closedConsoleMessages, cancellationToken);
         }
 
 
@@ -1247,15 +1371,13 @@ Rare: git, node, npm, python, dotnet, curl, ssh are unaffected; programs that pr
                 sessionManager.ClearDeadPipe(agentId, pipeName);
                 closedConsoleMessages.Add(line);
 
-                var (completedOutput, busyStatusInfo) = await CollectAllCachedOutputsAsync(pipeDiscoveryService, agentId, null, cancellationToken);
-                return BuildWaitResponse(closedConsoleMessages, completedOutput, busyStatusInfo);
+                return await CollectWaitResponseAsync(pipeDiscoveryService, agentId, closedConsoleMessages, cancellationToken);
             }
 
             if (status.Status == PipeStatus.Completed)
             {
                 // Completed - collect all cached outputs (including this one) and return
-                var (completedOutput, busyStatusInfo) = await CollectAllCachedOutputsAsync(pipeDiscoveryService, agentId, null, cancellationToken);
-                return BuildWaitResponse(closedConsoleMessages, completedOutput, busyStatusInfo);
+                return await CollectWaitResponseAsync(pipeDiscoveryService, agentId, closedConsoleMessages, cancellationToken);
             }
 
             // IsBusy covers AwaitingInput (a command parked at a host prompt)
@@ -1287,22 +1409,14 @@ Rare: git, node, npm, python, dotnet, curl, ssh are unaffected; programs that pr
         var (busyRemotes, remoteReady) = await RemoteConsoleTools.PartitionPendingAsync(agentId, cancellationToken);
         if (remoteReady)
         {
-            var (completedOutput, busyStatusInfo) = await CollectAllCachedOutputsAsync(pipeDiscoveryService, agentId, null, cancellationToken);
-            return BuildWaitResponse(closedConsoleMessages, completedOutput, busyStatusInfo);
+            return await CollectWaitResponseAsync(pipeDiscoveryService, agentId, closedConsoleMessages, cancellationToken);
         }
 
         // No MCP-initiated busy pipes, nothing running remotely - collect any cached outputs and return
         if (busyPipes.Count == 0 && busyRemotes.Count == 0)
         {
-            var (completedOutput, busyStatusInfo) = await CollectAllCachedOutputsAsync(pipeDiscoveryService, agentId, null, cancellationToken);
-
-            // Nothing running, nothing cached, nothing closed.
-            if (completedOutput.Length == 0 && busyStatusInfo.Length == 0 && closedConsoleMessages.Count == 0)
-            {
-                return NothingToWaitForMessage;
-            }
-
-            return BuildWaitResponse(closedConsoleMessages, completedOutput, busyStatusInfo);
+            // Nothing running, nothing cached, nothing closed: NothingToWaitForMessage.
+            return await CollectWaitResponseAsync(pipeDiscoveryService, agentId, closedConsoleMessages, cancellationToken);
         }
 
 
@@ -1326,15 +1440,13 @@ Rare: git, node, npm, python, dotnet, curl, ssh are unaffected; programs that pr
                     busyPipes.Remove(pipeName);
                     closedConsoleMessages.Add(line);
 
-                    var (completedOutput, busyStatusInfo) = await CollectAllCachedOutputsAsync(pipeDiscoveryService, agentId, null, cancellationToken);
-                    return BuildWaitResponse(closedConsoleMessages, completedOutput, busyStatusInfo);
+                    return await CollectWaitResponseAsync(pipeDiscoveryService, agentId, closedConsoleMessages, cancellationToken);
                 }
 
                 if (status.Status == PipeStatus.Completed)
                 {
                     // Completed - collect all cached outputs (including this one) and return
-                    var (completedOutput, busyStatusInfo) = await CollectAllCachedOutputsAsync(pipeDiscoveryService, agentId, null, cancellationToken);
-                    return BuildWaitResponse(closedConsoleMessages, completedOutput, busyStatusInfo);
+                    return await CollectWaitResponseAsync(pipeDiscoveryService, agentId, closedConsoleMessages, cancellationToken);
                 }
 
 
@@ -1356,8 +1468,7 @@ Rare: git, node, npm, python, dotnet, curl, ssh are unaffected; programs that pr
             {
                 if (await RemoteConsoleTools.IsFreeAsync(client, cancellationToken))
                 {
-                    var (completedOutput, busyStatusInfo) = await CollectAllCachedOutputsAsync(pipeDiscoveryService, agentId, null, cancellationToken);
-                    return BuildWaitResponse(closedConsoleMessages, completedOutput, busyStatusInfo);
+                    return await CollectWaitResponseAsync(pipeDiscoveryService, agentId, closedConsoleMessages, cancellationToken);
                 }
             }
 
@@ -1369,8 +1480,7 @@ Rare: git, node, npm, python, dotnet, curl, ssh are unaffected; programs that pr
         }
 
         // Timeout - collect final status
-        var (finalCompletedOutput, finalBusyStatusInfo) = await CollectAllCachedOutputsAsync(pipeDiscoveryService, agentId, null, cancellationToken);
-        return BuildWaitResponse(closedConsoleMessages, finalCompletedOutput, finalBusyStatusInfo);
+        return await CollectWaitResponseAsync(pipeDiscoveryService, agentId, closedConsoleMessages, cancellationToken);
     }
 
     // wait_for_completion's answer when nothing is running and nothing is cached.
@@ -1382,13 +1492,37 @@ Rare: git, node, npm, python, dotnet, curl, ssh are unaffected; programs that pr
         "No commands to wait for completion. Nothing is running in this session's consoles and no results are waiting to be collected. " +
         "If your MCP client moved an earlier call to the background, that call receives the result itself when the command finishes.";
 
-    private static string BuildWaitResponse(List<string> closedConsoleMessages, string completedOutput, string busyStatusInfo)
+    // Follows the local consoles still running in a wait_for_completion answer.
+    // A remote console's block carries its own "Still running. wait_for_completion
+    // waits for it …" (RemoteConsoleTools.HarvestAsync); a local one's status line
+    // does not, so this line speaks for them.
+    internal const string LocalStillRunningHint =
+        "The consoles above are still running; wait_for_completion again returns as soon as the next one finishes.";
+
+    // Collects what every console of the agent has (local and remote) and builds
+    // wait_for_completion's answer from it.
+    private static async Task<string> CollectWaitResponseAsync(
+        IPipeDiscoveryService pipeDiscoveryService, string agentId, List<string> closedConsoleMessages, CancellationToken cancellationToken)
+    {
+        var local = await pipeDiscoveryService.CollectAllCachedOutputsAsync(agentId, null, cancellationToken);
+        var (remoteCompleted, remoteBusy) = await RemoteConsoleTools.CollectPendingAsync(agentId, cancellationToken);
+        return BuildWaitResponse(closedConsoleMessages,
+            PipelineHelper.JoinBlocks(local.ClosedConsoles, local.CompletedOutput, remoteCompleted),
+            local.BusyStatusInfo, remoteBusy);
+    }
+
+    // The consoles still running come first, each followed by what to do about it,
+    // and only then the closed consoles and the results. The hint used to close the
+    // whole answer, after the results, where it read as being about the result just
+    // above it (seen 2026-11-19 with four consoles: after every result but the last).
+    internal static string BuildWaitResponse(List<string> closedConsoleMessages, string completedOutput, string localBusy, string remoteBusy)
     {
         var response = PipelineHelper.JoinBlocks(
-            busyStatusInfo,
+            localBusy,
+            localBusy.Length > 0 ? LocalStillRunningHint : null,
+            remoteBusy,
             string.Join("\n", closedConsoleMessages),
-            completedOutput,
-            busyStatusInfo.Length > 0 ? "Use wait_for_completion tool to wait and retrieve the result." : null);
+            completedOutput);
 
         return response.Length == 0 ? NothingToWaitForMessage : response;
     }
@@ -1398,7 +1532,7 @@ Rare: git, node, npm, python, dotnet, curl, ssh are unaffected; programs that pr
 
 📌 Calling this first is optional — execute_command auto-starts or reuses a console as needed. Call it explicitly to pre-warm a console at a specific start_location, to show a startup banner, or (with reason) to force an additional console.
 
-🔐 Consoles started here are never elevated. For admin work on this machine, ask the user to open PowerShell 7 as Administrator and run Import-Module PowerShell.MCP, then close_console your own consoles: with none of yours free, the next execute_command goes to that console (its title shows 'Administrator:').")]
+🔐 Consoles started here are never elevated. For admin work on this machine, first close_console all your own consoles, then ask the user to open PowerShell 7 as Administrator and run Import-Module PowerShell.MCP: with none of yours free, the next execute_command goes to that console (its title shows 'Administrator:').")]
     public static async Task<string> StartConsole(
         IPowerShellService powerShellService,
         IPipeDiscoveryService pipeDiscoveryService,
@@ -1445,7 +1579,7 @@ Rare: git, node, npm, python, dotnet, curl, ssh are unaffected; programs that pr
                 // Set console window title if this was a newly claimed (unowned) console
                 if (discoveryResult.ConsoleSwitched)
                 {
-                    await SetConsoleTitleAsync(powerShellService, discoveryResult.ReadyPipeName, cancellationToken);
+                    await SetConsoleTitleAsync(powerShellService, discoveryResult.ReadyPipeName, agentId, cancellationToken);
                     // Newly claimed: show the caller's banner, or the default
                     // "AI session connected." notice when none was given.
                     await ShowClaimNoticeAsync(powerShellService, discoveryResult.ReadyPipeName, banner, cancellationToken);
@@ -1506,7 +1640,7 @@ Rare: git, node, npm, python, dotnet, curl, ssh are unaffected; programs that pr
         var newPipeName = ConsoleSessionManager.Instance.GetActivePipeName(agentId);
         if (newPipeName != null)
         {
-            await SetConsoleTitleAsync(powerShellService, newPipeName, cancellationToken);
+            await SetConsoleTitleAsync(powerShellService, newPipeName, agentId, cancellationToken);
         }
         // Started where the AI asked (or $HOME): its place on this console.
         RecordToldLocation(agentId, newPipeName, resolvedPath);
@@ -1603,7 +1737,7 @@ Rare: git, node, npm, python, dotnet, curl, ssh are unaffected; programs that pr
             Console.Error.WriteLine($"[INFO] PowerShell console started successfully (pipe={pipeName}), setting title and getting current location...");
 
             // Set console title before getting location (so title appears in status line)
-            await SetConsoleTitleAsync(powerShellService, pipeName, cancellationToken);
+            await SetConsoleTitleAsync(powerShellService, pipeName, agentId, cancellationToken, launched: true);
 
             // Get current location from new console
             var locationResult = await powerShellService.GetCurrentLocationFromPipeAsync(pipeName, cancellationToken);

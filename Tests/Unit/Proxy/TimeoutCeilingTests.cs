@@ -17,7 +17,44 @@ public class TimeoutCeilingTests
     {
         // Measured: Claude Code does not abort a long call in its default
         // configuration, and sends notifications/cancelled when it does.
-        Assert.Equal(TimeoutCeiling.RelaxedSeconds, TimeoutCeiling.Resolve("claude-code", null));
+        Assert.Equal(TimeoutCeiling.RelaxedSeconds, TimeoutCeiling.Resolve("claude-code", null, null));
+    }
+
+    [Theory]
+    [InlineData("2.1.337")]
+    [InlineData("2.1.400")]
+    [InlineData("3.0.0")]
+    public void Resolve_ClaudeCodeThatMovesLongCallsToTheBackground_WaitsThirtyMinutes(string version)
+    {
+        // Measured on 2.1.337: a call still running at 120s becomes a
+        // background task whose result the AI gets when the call returns, so
+        // the call may as well return when the command ends.
+        Assert.Equal(TimeoutCeiling.BackgroundingSeconds, TimeoutCeiling.Resolve("claude-code", version, null));
+        Assert.Equal(1800, TimeoutCeiling.BackgroundingSeconds);
+    }
+
+    [Theory]
+    [InlineData("2.1.336")]
+    [InlineData("2.1.234")]
+    [InlineData("not-a-version")]
+    [InlineData(null)]
+    public void Resolve_OlderOrUnknownClaudeCode_KeepsTheRelaxedCeiling(string? version)
+    {
+        Assert.Equal(TimeoutCeiling.RelaxedSeconds, TimeoutCeiling.Resolve("claude-code", version, null));
+    }
+
+    [Fact]
+    public void Resolve_BackgroundingCeilingIsOnlyForClaudeCode()
+    {
+        Assert.Equal(TimeoutCeiling.ConservativeSeconds, TimeoutCeiling.Resolve("cursor", "2.1.337", null));
+    }
+
+    [Fact]
+    public void Requested_UnsetTimeoutIsTheCeiling_AnExplicitOneStays()
+    {
+        Assert.Equal(TimeoutCeiling.Seconds, TimeoutCeiling.Requested(TimeoutCeiling.UseCeiling));
+        Assert.Equal(0, TimeoutCeiling.Requested(0));
+        Assert.Equal(90, TimeoutCeiling.Requested(90));
     }
 
     [Theory]
@@ -25,7 +62,7 @@ public class TimeoutCeilingTests
     [InlineData("CLAUDE-CODE")]
     public void Resolve_ClientNameMatchIsCaseInsensitive(string clientName)
     {
-        Assert.Equal(TimeoutCeiling.RelaxedSeconds, TimeoutCeiling.Resolve(clientName, null));
+        Assert.Equal(TimeoutCeiling.RelaxedSeconds, TimeoutCeiling.Resolve(clientName, null, null));
     }
 
     [Theory]
@@ -38,7 +75,7 @@ public class TimeoutCeilingTests
     {
         // The failure direction matters: an unrecognised client costs one
         // extra round trip, never a lost result.
-        Assert.Equal(TimeoutCeiling.ConservativeSeconds, TimeoutCeiling.Resolve(clientName, null));
+        Assert.Equal(TimeoutCeiling.ConservativeSeconds, TimeoutCeiling.Resolve(clientName, null, null));
     }
 
     [Fact]
@@ -55,14 +92,14 @@ public class TimeoutCeilingTests
     [Fact]
     public void Resolve_EnvOverride_WinsOverClientDetection()
     {
-        Assert.Equal(90, TimeoutCeiling.Resolve("claude-code", "90"));
-        Assert.Equal(90, TimeoutCeiling.Resolve("some-future-client", "90"));
+        Assert.Equal(90, TimeoutCeiling.Resolve("claude-code", null, "90"));
+        Assert.Equal(90, TimeoutCeiling.Resolve("some-future-client", null, "90"));
     }
 
     [Fact]
     public void Resolve_EnvOverride_IsHeldToTheDllHardMaximum()
     {
-        Assert.Equal(TimeoutCeiling.HardMaxSeconds, TimeoutCeiling.Resolve(null, "9999"));
+        Assert.Equal(TimeoutCeiling.HardMaxSeconds, TimeoutCeiling.Resolve(null, null, "9999"));
     }
 
     [Fact]
@@ -106,7 +143,7 @@ public class TimeoutCeilingTests
     {
         // A typo'd override must not collapse the ceiling to nothing and turn
         // every command into an immediate timeout.
-        Assert.Equal(TimeoutCeiling.ConservativeSeconds, TimeoutCeiling.Resolve(null, envValue));
-        Assert.Equal(TimeoutCeiling.RelaxedSeconds, TimeoutCeiling.Resolve("claude-code", envValue));
+        Assert.Equal(TimeoutCeiling.ConservativeSeconds, TimeoutCeiling.Resolve(null, null, envValue));
+        Assert.Equal(TimeoutCeiling.RelaxedSeconds, TimeoutCeiling.Resolve("claude-code", null, envValue));
     }
 }

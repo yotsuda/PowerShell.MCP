@@ -30,7 +30,9 @@ jobs:
     # stay free of Invoke-Expression (the AMSI-heuristic regression guard).
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5
+      with:
+        persist-credentials: false
     - name: Parse PowerShell sources and validate manifest
       shell: pwsh
       run: |
@@ -93,7 +95,9 @@ jobs:
     # tag at release time; this just surfaces drift earlier.
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5
+      with:
+        persist-credentials: false
     - name: Verify psd1 and both csproj versions agree
       shell: pwsh
       run: |
@@ -126,7 +130,7 @@ jobs:
           - os: ubuntu-latest
             rid: linux-x64
             exe: PowerShell.MCP.Proxy
-          - os: macos-14
+          - os: macos-latest
             rid: osx-arm64
             exe: PowerShell.MCP.Proxy
 
@@ -134,10 +138,12 @@ jobs:
     timeout-minutes: 15
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5
+      with:
+        persist-credentials: false
 
     - name: Setup .NET
-      uses: actions/setup-dotnet@v4
+      uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1   # v5
       with:
         dotnet-version: |
           8.0.x
@@ -191,6 +197,8 @@ jobs:
         rm packages-microsoft-prod.deb
         sudo apt-get update
         sudo apt-get install -y powershell
+        # The proxy is published with Native AOT, which links with clang and zlib.
+        sudo apt-get install -y clang zlib1g-dev
 
     - name: Verify PowerShell
       shell: pwsh
@@ -209,6 +217,7 @@ jobs:
 
     - name: Build Proxy
       run: |
+        # Native AOT (the csproj's PublishAot), built on this OS for this OS.
         dotnet publish PowerShell.MCP.Proxy -c Release -r ${{ matrix.rid }} --self-contained
 
     - name: Run unit tests
@@ -226,6 +235,7 @@ jobs:
         Copy-Item "PowerShell.MCP\bin\Release\net8.0\Ude.NetStandard.dll" -Destination $modulePath
         Copy-Item "Staging\PowerShell.MCP.psd1" -Destination $modulePath
         Copy-Item "Staging\PowerShell.MCP.psm1" -Destination $modulePath
+        Copy-Item "Staging\PowerShell.MCP.Format.ps1xml" -Destination $modulePath
         Copy-Item "PowerShell.MCP.Proxy\bin\Release\net9.0\${{ matrix.rid }}\publish\${{ matrix.exe }}" -Destination "$modulePath\bin\${{ matrix.rid }}"
 
         Write-Host "Module files:"
@@ -241,6 +251,7 @@ jobs:
         cp PowerShell.MCP/bin/Release/net8.0/Ude.NetStandard.dll "$MODULE_PATH/"
         cp Staging/PowerShell.MCP.psd1 "$MODULE_PATH/"
         cp Staging/PowerShell.MCP.psm1 "$MODULE_PATH/"
+        cp Staging/PowerShell.MCP.Format.ps1xml "$MODULE_PATH/"
         cp "PowerShell.MCP.Proxy/bin/Release/net9.0/${{ matrix.rid }}/publish/${{ matrix.exe }}" "$MODULE_PATH/bin/${{ matrix.rid }}/"
         chmod +x "$MODULE_PATH/bin/${{ matrix.rid }}/${{ matrix.exe }}"
 

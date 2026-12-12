@@ -8,14 +8,16 @@ permissions:
 
 jobs:
   test-macos-terminal:
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 10
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5
+      with:
+        persist-credentials: false
 
     - name: Setup .NET
-      uses: actions/setup-dotnet@v4
+      uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1   # v5
       with:
         dotnet-version: |
           8.0.x
@@ -41,6 +43,7 @@ jobs:
         cp PowerShell.MCP/bin/Release/net8.0/Ude.NetStandard.dll "$MODULE_PATH/"
         cp Staging/PowerShell.MCP.psd1 "$MODULE_PATH/"
         cp Staging/PowerShell.MCP.psm1 "$MODULE_PATH/"
+        cp Staging/PowerShell.MCP.Format.ps1xml "$MODULE_PATH/"
         cp PowerShell.MCP.Proxy/bin/Release/net9.0/osx-arm64/publish/PowerShell.MCP.Proxy "$MODULE_PATH/bin/osx-arm64/"
         chmod +x "$MODULE_PATH/bin/osx-arm64/PowerShell.MCP.Proxy"
 
@@ -259,7 +262,7 @@ jobs:
 
     - name: Upload screenshots
       if: always()
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7
       with:
         name: macos-terminal-screenshots
         path: /tmp/screenshot-*.png

@@ -4,17 +4,136 @@ on:
   push:
     tags:
       - 'v*.*.*'
+  # A dry run: builds, checks, signs (from main: the environment `release` allows it) and stages the
+  # module exactly as a release does, and uploads it as an artifact. Publishes
+  # nothing: the PSGallery and GitHub Release steps run only for a tag.
+  workflow_dispatch:
+
+# Read-only by default (CodeQL actions/missing-workflow-permissions): the
+# proxy job only checks out, builds and uploads an artifact, which needs no
+# token write. The release job, which creates the GitHub Release, asks for
+# contents: write itself.
+permissions:
+  contents: read
 
 jobs:
-  release:
-    runs-on: windows-latest
-    permissions:
-      contents: write
+  # The proxy is Native AOT, which does not compile across operating systems:
+  # each RID is published on its own OS and handed to the release job.
+  proxy:
+    name: Proxy ${{ matrix.rid }} (Native AOT)
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - rid: win-x64
+            os: windows-latest
+            exe: PowerShell.MCP.Proxy.exe
+          # Linked against the Ubuntu 18.04 sysroot (glibc 2.27) that Microsoft's
+          # own .NET 10 Linux builds use, so the binary runs where .NET does,
+          # not only where the runner's newer glibc is.
+          - rid: linux-x64
+            os: ubuntu-latest
+            container: mcr.microsoft.com/dotnet-buildtools/prereqs:azurelinux-3.0-net10.0-cross-amd64
+            exe: PowerShell.MCP.Proxy
+            aot_args: -p:SysRoot=/crossrootfs/x64 -p:LinkerFlavor=lld
+            max_glibc: '2.27'
+          # Native AOT compiles across architectures on macOS (Xcode has both).
+          - rid: osx-arm64
+            os: macos-latest
+            exe: PowerShell.MCP.Proxy
+          - rid: osx-x64
+            os: macos-latest
+            exe: PowerShell.MCP.Proxy
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
+    timeout-minutes: 30
+    env:
+      # The build image has no ICU; nothing here needs culture data.
+      DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: '1'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5
+        with:
+          persist-credentials: false
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1   # v5
+        with:
+          dotnet-version: 9.0.x
+
+      - name: Publish (Native AOT)
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet publish PowerShell.MCP.Proxy/PowerShell.MCP.Proxy.csproj \
+            -c Release -r ${{ matrix.rid }} -o proxy-out \
+            --source https://api.nuget.org/v3/index.json ${{ matrix.aot_args }}
+          ls -la proxy-out
+
+      - name: Check — the binary is Native AOT
+        shell: bash
+        run: |
+          set -euo pipefail
+          # ILCompiler's input (obj/.../native/*.ilc.rsp) and the executable it
+          # links (bin/.../native/); a single-file or JIT publish creates neither.
+          rsp="PowerShell.MCP.Proxy/obj/Release/net9.0/${{ matrix.rid }}/native/PowerShell.MCP.Proxy.ilc.rsp"
+          native="PowerShell.MCP.Proxy/bin/Release/net9.0/${{ matrix.rid }}/native/${{ matrix.exe }}"
+          for f in "$rsp" "$native"; do
+            test -f "$f" || { echo "::error::Not a Native AOT build: $f is missing"; exit 1; }
+          done
+          echo "Native AOT: $native"
+
+      - name: Check — glibc versions the Linux binary needs
+        if: matrix.max_glibc != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          objdump=$(command -v objdump || command -v llvm-objdump)
+          needed=$("$objdump" -T "proxy-out/${{ matrix.exe }}" | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/GLIBC_//' | sort -Vu | tail -n 1)
+          echo "Highest glibc symbol version needed: $needed (allowed: ${{ matrix.max_glibc }})"
+          highest=$(printf '%s\n%s\n' "$needed" "${{ matrix.max_glibc }}" | sort -V | tail -n 1)
+          if [ "$highest" != "${{ matrix.max_glibc }}" ]; then
+            echo "::error::The Linux proxy needs glibc $needed, newer than ${{ matrix.max_glibc }}"; exit 1
+          fi
+
+      - name: Smoke test — the proxy answers initialize
+        shell: bash
+        run: |
+          set -euo pipefail
+          exe="proxy-out/${{ matrix.exe }}"
+          run=("$exe")
+          if [ "${{ matrix.rid }}" = "osx-x64" ] && [ "$(uname -m)" = "arm64" ]; then
+            if arch -x86_64 /usr/bin/true 2>/dev/null; then run=(arch -x86_64 "$exe")
+            else echo "::warning::Rosetta is not available: osx-x64 is built but not run"; exit 0; fi
+          fi
+          init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"release-ci","version":"1"}}}'
+          # stdin stays open a while: the proxy shuts down at end of input.
+          reply=$({ printf '%s\n' "$init"; sleep 20; } | "${run[@]}" 2>proxy-stderr.log | head -n 1 || true)
+          echo "Reply: ${reply:0:200}"
+          if ! printf '%s' "$reply" | grep -q '"serverInfo"'; then
+            echo "::error::The proxy did not answer initialize"; cat proxy-stderr.log; exit 1
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7
+        with:
+          name: proxy-${{ matrix.rid }}
+          path: proxy-out/${{ matrix.exe }}
+          if-no-files-found: error
+
+  release:
+    needs: proxy
+    runs-on: windows-latest
+    environment: release
+    permissions:
+      contents: write
+      id-token: write   # OIDC for the Azure login (signing)
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1   # v5
         with:
           dotnet-version: |
             8.0.x
@@ -24,7 +143,14 @@ jobs:
         id: ver
         shell: pwsh
         run: |
-          $tag = "${env:GITHUB_REF_NAME}"
+          # A dry run (workflow_dispatch) has no tag: it checks the version the
+          # manifest carries, as the tag for it would.
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $tag = "${env:GITHUB_REF_NAME}"
+          } else {
+            $tag = 'v' + (Import-PowerShellDataFile Staging/PowerShell.MCP.psd1).ModuleVersion
+            Write-Host "Dry run: no tag, checking as $tag"
+          }
           $v = $tag.TrimStart('v')
           "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "tag=$tag"   | Out-File -FilePath $env:GITHUB_OUTPUT -Append
@@ -134,25 +260,11 @@ jobs:
           dotnet test Tests/PowerShell.MCP.Tests.csproj -c Release
           if ($LASTEXITCODE -ne 0) { throw 'Unit tests failed — aborting release before publish.' }
 
-      - name: Publish PowerShell.MCP.Proxy for all RIDs
-        shell: pwsh
-        run: |
-          # Each `dotnet publish -r <rid>` does its OWN RID-specific
-          # restore (the project.assets.json from the upstream Restore
-          # step has no per-RID targets, so passing --no-restore here
-          # would fail with "Assets file ... doesn't have a target for
-          # 'net9.0/<rid>'"). Letting publish restore is the simplest
-          # path to a self-contained per-RID build; the time cost
-          # (4 restores instead of 1) is small relative to the publish
-          # itself.
-          foreach ($rid in 'win-x64','linux-x64','osx-x64','osx-arm64') {
-            $outDir = "PowerShell.MCP.Proxy/bin/Release/net9.0/$rid/publish"
-            Write-Host "=== Publishing Proxy for $rid ==="
-            dotnet publish PowerShell.MCP.Proxy/PowerShell.MCP.Proxy.csproj `
-              -c Release -r $rid -o $outDir `
-              --self-contained
-            if ($LASTEXITCODE -ne 0) { throw "Proxy publish failed for $rid" }
-          }
+      - name: Download the Native AOT proxies (built by the proxy job, one per OS)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8
+        with:
+          pattern: proxy-*
+          path: proxy-artifacts
 
       - name: Build help XML (PlatyPS v2)
         shell: pwsh
@@ -184,20 +296,21 @@ jobs:
           Copy-Item (Join-Path $dllOut 'PowerShell.MCP.dll')    $stage
           Copy-Item (Join-Path $dllOut 'Ude.NetStandard.dll')   $stage
 
-          # Manifest + psm1
+          # Manifest + psm1 + format file
           Copy-Item 'Staging/PowerShell.MCP.psd1' $stage
           Copy-Item 'Staging/PowerShell.MCP.psm1' $stage
+          Copy-Item 'Staging/PowerShell.MCP.Format.ps1xml' $stage
 
           # Licenses / notices
           Copy-Item 'THIRD_PARTY_NOTICES.md' $stage
           Copy-Item 'licenses/*' (Join-Path $stage 'licenses') -Recurse
 
-          # Proxy binaries (multi-RID)
+          # Proxy binaries (multi-RID), from the proxy job's artifacts
           foreach ($rid in 'win-x64','linux-x64','osx-x64','osx-arm64') {
             $ridDir = Join-Path $stage "bin/$rid"
             New-Item -ItemType Directory -Path $ridDir -Force | Out-Null
             $exeName = if ($rid -like 'win-*') { 'PowerShell.MCP.Proxy.exe' } else { 'PowerShell.MCP.Proxy' }
-            Copy-Item "PowerShell.MCP.Proxy/bin/Release/net9.0/$rid/publish/$exeName" $ridDir
+            Copy-Item "proxy-artifacts/proxy-$rid/$exeName" $ridDir -ErrorAction Stop
           }
 
           # Help XML
@@ -207,62 +320,59 @@ jobs:
           Write-Host "=== Staged module contents ==="
           Get-ChildItem $stage -Recurse | Select-Object FullName
 
-      - name: Probe signing secret
-        id: sign_probe
-        shell: pwsh
-        env:
-          PFX_B64: ${{ secrets.CODE_SIGNING_PFX_BASE64 }}
-        run: |
-          $present = -not [string]::IsNullOrEmpty($env:PFX_B64)
-          "present=$($present.ToString().ToLower())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+      - name: Azure OIDC login
+        # The signing key stays in Azure Key Vault (kv-yotsuda-sign, certificate yotsuda): the runner asks it to sign
+        # and never holds the key. (Until 2026-12-12 the PFX and its password were secrets of this repository.)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906   # v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Install AzureSignTool
+        run: dotnet tool install --global AzureSignTool --version 8.0.0
 
       - name: Sign Windows binaries (DLL + Proxy.exe only)
-        if: steps.sign_probe.outputs.present == 'true'
         shell: pwsh
         env:
-          PFX_B64: ${{ secrets.CODE_SIGNING_PFX_BASE64 }}
-          PFX_PW:  ${{ secrets.CODE_SIGNING_PFX_PASSWORD }}
+          KEY_VAULT_URL: ${{ vars.KEY_VAULT_URL }}
+          SIGNING_CERT_NAME: ${{ vars.SIGNING_CERT_NAME }}
+          EXPECTED_THUMBPRINT: '74E5208228DFB12A067747D536BF497B6E98C73C'
         run: |
-          $pfx = Join-Path $env:RUNNER_TEMP 'codesign.pfx'
-          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_B64))
-          $pw = ConvertTo-SecureString $env:PFX_PW -AsPlainText -Force
-          $cert = Get-PfxCertificate -FilePath $pfx -Password $pw
           $stage = '${{ steps.stage.outputs.stage }}'
-
-          # Sign ONLY the native Windows binaries. Script files (psd1 / psm1) are
-          # left unsigned: Install-Module verifies Authenticode on script files and
-          # would reject a self-signed signature on any machine where the cert is
-          # not pre-trusted. Ude.NetStandard.dll is a third-party binary we do not
-          # re-sign. Non-Windows Proxy binaries cannot carry Authenticode signatures.
+          # Only the native Windows binaries: script files (psd1 / psm1 / ps1xml) stay unsigned, as Install-Module
+          # verifies Authenticode on them and would reject a self-signed signature where the certificate is not trusted.
           $files = @(
             "$stage/PowerShell.MCP.dll",
             "$stage/bin/win-x64/PowerShell.MCP.Proxy.exe"
           )
-          Set-AuthenticodeSignature -FilePath $files -Certificate $cert `
-              -HashAlgorithm SHA256 `
-              -TimestampServer http://timestamp.digicert.com `
-              -IncludeChain NotRoot
+          $token = az account get-access-token --resource https://vault.azure.net --query accessToken -o tsv
+          if ([string]::IsNullOrEmpty($token)) { throw 'No Key Vault access token: the Azure login did not take' }
+          foreach ($file in $files) {
+            AzureSignTool sign `
+              --azure-key-vault-url $env:KEY_VAULT_URL `
+              --azure-key-vault-certificate $env:SIGNING_CERT_NAME `
+              --azure-key-vault-accesstoken $token `
+              --file-digest sha256 `
+              --timestamp-rfc3161 'http://timestamp.digicert.com' `
+              --description 'PowerShell.MCP' `
+              --description-url 'https://github.com/yotsuda/PowerShell.MCP' `
+              $file
+            if ($LASTEXITCODE -ne 0) { throw "AzureSignTool did not sign $file" }
+          }
+          # (Done with Azure: no step after this one can sign.)
+          az logout
 
-          # Self-signed certs yield Status=UnknownError on machines where the cert
-          # is not in the trust store (GitHub runners don't trust it). That's
-          # expected — the signature itself is correct, only chain validation needs
-          # the cert installed on the end-user machine. Verify thumbprint matches +
-          # reject tamper / missing.
-          $expected = $cert.Thumbprint
+          # The self-signed root is not trusted on the runner (Status UnknownError): the signer is checked by its
+          # thumbprint, and a signature missing or tampered with is refused.
           $bad = Get-AuthenticodeSignature $files | Where-Object {
-            $_.SignerCertificate.Thumbprint -ne $expected -or
+            $_.SignerCertificate.Thumbprint -ne $env:EXPECTED_THUMBPRINT -or
             $_.Status -notin @('Valid','UnknownError')
           }
           if ($bad) {
             $bad | Format-Table Status, StatusMessage, Path
-            throw 'One or more Windows binary signatures are missing, tampered, or signed by the wrong cert.'
+            throw 'A Windows binary signature is missing, tampered with, or not by the yotsuda certificate.'
           }
-
-      - name: Guard — Windows binaries must be signed for a tagged release
-        if: steps.sign_probe.outputs.present != 'true'
-        shell: pwsh
-        run: |
-          throw 'CODE_SIGNING_PFX_BASE64 is not configured. Tagged releases must be signed. Add the secret and re-run, or delete the tag.'
 
       - name: Assert signing distribution (only DLL + win-x64 Proxy.exe)
         shell: pwsh
@@ -275,6 +385,7 @@ jobs:
           $shouldBeUnsigned = @(
             "$stage/PowerShell.MCP.psd1",
             "$stage/PowerShell.MCP.psm1",
+            "$stage/PowerShell.MCP.Format.ps1xml",
             "$stage/Ude.NetStandard.dll"
           )
           foreach ($f in $shouldBeSigned) {
@@ -310,7 +421,7 @@ jobs:
 
           # Representative command surface, including the #50 graceful-degradation
           # entry point (Restart-MCPServer) added in 1.10.1.
-          $required = @('Get-MCPProxyPath','Get-MCPOwner','Restart-MCPServer','Show-TextFiles')
+          $required = @('Get-MCPProxyPath','Get-MCPOwner','Get-MCPSession','Restart-MCPServer','Show-TextFiles')
           $missing = $required | Where-Object { -not (Get-Command $_ -Module PowerShell.MCP -ErrorAction SilentlyContinue) }
           if ($missing) { throw "Assembled module is missing expected commands: $($missing -join ', ')" }
           Write-Host "Command surface OK: $($required -join ', ')"
@@ -321,7 +432,16 @@ jobs:
           Write-Host "Proxy resolves: $proxy"
           Write-Host 'Assembled-module smoke test passed.'
 
+      - name: Upload the staged module (dry run)
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7
+        with:
+          name: PowerShell.MCP-${{ steps.ver.outputs.version }}-dry-run
+          path: ${{ steps.stage.outputs.stage }}
+          if-no-files-found: error
+
       - name: Publish to PSGallery
+        if: github.ref_type == 'tag'
         shell: pwsh
         env:
           PSGALLERY_API_KEY: ${{ secrets.PSGALLERY_API_KEY }}
@@ -329,6 +449,7 @@ jobs:
           Publish-Module -Path '${{ steps.stage.outputs.stage }}' -NuGetApiKey $env:PSGALLERY_API_KEY -Verbose
 
       - name: Create GitHub Release
+        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release create "${{ steps.ver.outputs.tag }}" --title "${{ steps.ver.outputs.tag }}" --notes-file "${{ steps.notes.outputs.notes_path }}"

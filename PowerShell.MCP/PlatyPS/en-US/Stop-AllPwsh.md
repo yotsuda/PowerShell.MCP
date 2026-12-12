@@ -137,6 +137,5 @@ This cmdlet supports the common parameters: -Debug, -ErrorAction, -ErrorVariable
 
 - [Get-MCPOwner]()
 - [Get-MCPProxyPath]()
-- [Register-PwshToClaudeCode]()
-- [Register-PwshToClaudeDesktop]()
+- [Add-PwshMcp]()
 

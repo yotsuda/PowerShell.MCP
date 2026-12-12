@@ -8,6 +8,7 @@ namespace PowerShell.MCP.Proxy.Models;
 [JsonSerializable(typeof(GetStatusParams))]
 [JsonSerializable(typeof(ConsumeOutputParams))]
 [JsonSerializable(typeof(CacheOutputParams))]
+[JsonSerializable(typeof(RunningOutputParams))]
 [JsonSerializable(typeof(ClaimConsoleParams))]
 [JsonSerializable(typeof(SetWindowTitleParams))]
 [JsonSerializable(typeof(ExecuteSilentParams))]

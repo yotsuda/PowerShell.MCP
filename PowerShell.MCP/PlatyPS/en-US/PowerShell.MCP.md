@@ -22,6 +22,10 @@ The universal MCP server for Claude Code and other MCP-compatible clients. One i
 
 Insert lines into a text file at a specific position or at the end
 
+### [Add-PwshMcp](Add-PwshMcp.md)
+
+Adds PowerShell.MCP to an AI client (Claude Code, Claude Desktop, OpenCode) as its "pwsh" MCP server.
+
 ### [Get-MCPOwner](Get-MCPOwner.md)
 
 Gets information about the MCP client that owns this console.
@@ -30,13 +34,9 @@ Gets information about the MCP client that owns this console.
 
 Gets the path to the PowerShell.MCP.Proxy executable for the current platform.
 
-### [Register-PwshToClaudeCode](Register-PwshToClaudeCode.md)
+### [Get-MCPSession](Get-MCPSession.md)
 
-Registers PowerShell.MCP as an MCP server in Claude Code.
-
-### [Register-PwshToClaudeDesktop](Register-PwshToClaudeDesktop.md)
-
-Registers PowerShell.MCP as an MCP server in Claude Desktop.
+Lists the PowerShell.MCP consoles on this machine, the AI session that owns each one, and what it is doing.
 
 ### [Remove-LinesFromFile](Remove-LinesFromFile.md)
 

@@ -63,6 +63,25 @@ public class PowerShellService : IPowerShellService
         return ExtractResponseBody(response);
     }
 
+    public async Task<string?> ReadRunningOutputFromPipeAsync(string pipeName, CancellationToken cancellationToken = default)
+    {
+        var jsonRequest = JsonSerializer.Serialize(new RunningOutputParams(), PowerShellJsonRpcContext.Default.RunningOutputParams);
+        var response = await _namedPipeClient.SendRequestToAsync(pipeName, jsonRequest);
+        if (string.IsNullOrEmpty(response)) return null;
+        try
+        {
+            using var header = JsonDocument.Parse(ExtractResponseHeader(response));
+            if (!header.RootElement.TryGetProperty("running", out var running) || running.ValueKind != JsonValueKind.True)
+                return null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+        var separatorIndex = response.IndexOf(ResponseSeparator);
+        return separatorIndex >= 0 ? response[(separatorIndex + ResponseSeparator.Length)..] : "";
+    }
+
     public async Task<bool> CacheOutputToPipeAsync(string pipeName, string output)
     {
         var requestParams = new CacheOutputParams { Output = output };

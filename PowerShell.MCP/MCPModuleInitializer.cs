@@ -31,6 +31,7 @@ namespace PowerShell.MCP
         private static readonly object _serverLock = new();
         private static CancellationTokenSource? _tokenSource;
         private static NamedPipeServer? _namedPipeServer;
+        private static StatusPipeServer? _statusPipeServer;
 
         // Single live handle to the owning proxy process, used for event-driven
         // disconnect detection (see WatchProxyExit). Exactly one is held at a
@@ -99,6 +100,17 @@ namespace PowerShell.MCP
                     // Create Named Pipe server with proxy PID, agent ID (if available), and pwsh PID
                     _namedPipeServer = new NamedPipeServer(proxyPid, agentId);
                     _tokenSource = new CancellationTokenSource();
+
+                    // The read-only status pipe Get-MCPSession reads. Its name
+                    // carries only this PID, so unlike the control pipe it is
+                    // not restarted when the console changes owners.
+                    try { _statusPipeServer?.Dispose(); } catch { }
+                    _statusPipeServer = new StatusPipeServer();
+                    _statusPipeServer.Start();
+
+                    // Writes down a console that does not come back to its
+                    // prompt after a cancel (diagnostics; once per process).
+                    StallWatch.Start();
                 }
 
                 // Open the startup window before the engine can tick: until the
@@ -297,6 +309,10 @@ namespace PowerShell.MCP
                         }
                     }, token);
 
+                    // The new owner names the console itself (set_window_title);
+                    // until then it has no name of that owner's.
+                    ConsoleTitle.ForgetName();
+
                     // Arm event-driven disconnect detection for the new owner.
                     WatchProxyExit(proxyPid);
                     // (Re)publish this console's liveness marker for the new
@@ -340,6 +356,9 @@ namespace PowerShell.MCP
 
                     // Proxy is gone — release its process handle and stop watching.
                     StopWatchingProxyExitInternal();
+
+                    // The name was the gone proxy's; an unowned console has none.
+                    ConsoleTitle.ForgetName();
 
                     // Drop this console's liveness marker: once unowned it must
                     // not take part in its old group's keeper election (and a

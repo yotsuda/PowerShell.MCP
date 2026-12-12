@@ -127,7 +127,9 @@ public sealed class TeeTextWriter : TextWriter
     {
         _primary.Write(value);
         _atLineStart = value is '\n' or '\r';
-        if (Capturing) _capture.Append(value);
+        if (!Capturing) return;
+        _capture.Append(value);
+        RunningOutput.Append(value);
     }
 
     public override void Write(string? value)
@@ -135,7 +137,9 @@ public sealed class TeeTextWriter : TextWriter
         if (value == null) return;
         _primary.Write(value);
         Track(value);
-        if (Capturing) _capture.Append(value);
+        if (!Capturing) return;
+        _capture.Append(value);
+        RunningOutput.Append(value);
     }
 
     public override void WriteLine(string? value)
@@ -145,6 +149,7 @@ public sealed class TeeTextWriter : TextWriter
         if (!Capturing) return;
         if (value != null) _capture.Append(value);
         _capture.Append(_primary.NewLine ?? "\n");
+        RunningOutput.AppendLine(value);
     }
 
     public override void Flush() => _primary.Flush();

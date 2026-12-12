@@ -304,6 +304,27 @@ public class PipelineHelperTests
             PipelineHelper.MarkOtherConsole("⧗ Pipeline is running | Window: #2 B"));
     }
 
+    [Theory]
+    [InlineData("⧗ User command running | Window: #5664 Zinc | Status: Busy | Pipeline: (user command) | Duration: 13.86s")]
+    [InlineData("⧗ | PID #5664 Zinc | Status: Busy | Pipeline: (user command) | Duration: 10.06s")]
+    [InlineData("⧗ Stopping the cancelled command (cancelled 1.2s ago) | Window: #2 B | Status: Busy")]
+    [InlineData("⌨ Console is waiting for input (Name) | Window: #2 B | Status: AwaitingInput")]
+    [InlineData("⚠ Pipeline interrupted before completion (cancel, Ctrl+C, or exit) | Window: #2 B")]
+    public void MarkOtherConsole_EveryKindOfStatusLine_IsPrefixed(string line)
+    {
+        // Seen 2026-11-19: a user command's status line and the proxy's fallback
+        // were left unmarked beside another console's result.
+        Assert.Equal(PipelineHelper.OtherConsoleMarker + line, PipelineHelper.MarkOtherConsole(line));
+    }
+
+    [Theory]
+    [InlineData("✓ 12 tests passed")]
+    [InlineData("⚠ deprecated: use Foo | Bar instead")]
+    public void MarkOtherConsole_OutputLinesWithAnIcon_AreLeftAlone(string line)
+    {
+        Assert.Equal(line, PipelineHelper.MarkOtherConsole(line));
+    }
+
     [Fact]
     public void MarkOtherConsole_LeavesOutputLinesAndMarkedLinesAlone()
     {
@@ -331,6 +352,19 @@ public class PipelineHelperTests
         if (template.Contains('"')) pipeline = string.Format(template, CdDir);
         var result = PipelineHelper.CheckRedundantLeadingCd(pipeline, CdDir, CdDir);
         Assert.Equal($"💡 Unnecessary leading `{verb}`: the location persists across execute_command calls. Omit it next time.", result);
+    }
+
+    [Fact]
+    public void CheckRedundantLeadingCd_NewConsole_DoesNotClaimTheLocationPersisted()
+    {
+        // The console was replaced in this call (the old one was closed), so
+        // "the location persists" would be a wrong reason: name the location
+        // check that made the cd redundant instead.
+        var pipeline = $"Set-Location -LiteralPath '{CdDir.Replace("'", "''")}'; dotnet build";
+        var result = PipelineHelper.CheckRedundantLeadingCd(pipeline, CdDir, CdDir, newConsole: true);
+        Assert.NotNull(result);
+        Assert.StartsWith("💡 Unnecessary leading `Set-Location`: even when a console is replaced", result);
+        Assert.DoesNotContain("persists", result);
     }
 
     [Fact]

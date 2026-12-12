@@ -12,7 +12,7 @@
 RootModule = 'PowerShell.MCP.psm1'
 
 # Version number of this module.
-ModuleVersion = '1.16.0'
+ModuleVersion = '1.18.0'
 
 # Supported PSEditions
 CompatiblePSEditions = @('Core')
@@ -63,13 +63,13 @@ RequiredModules = @()
 # TypesToProcess = @()
 
 # Format files (.ps1xml) to be loaded when importing this module
-FormatsToProcess = @()
+FormatsToProcess = @('PowerShell.MCP.Format.ps1xml')
 
 # Modules to import as nested modules of the module specified in RootModule/ModuleToProcess
 NestedModules = @('PowerShell.MCP.dll')
 
 # Functions to export from this module, for best performance, do not use wildcards and do not delete the entry, use an empty array if there are no functions to export.
-FunctionsToExport = @('Get-MCPProxyPath', 'Get-MCPOwner', 'Stop-AllPwsh', 'Register-PwshToClaudeDesktop', 'Register-PwshToClaudeCode', 'Restart-MCPServer')
+FunctionsToExport = @('Get-MCPProxyPath', 'Get-MCPOwner', 'Stop-AllPwsh', 'Add-PwshMcp', 'Register-PwshToClaudeDesktop', 'Register-PwshToClaudeCode', 'Register-PwshToOpenCode', 'Restart-MCPServer')
 
 # Cmdlets to export from this module, for best performance, do not use wildcards and do not delete the entry, use an empty array if there are no cmdlets to export.
 CmdletsToExport = @(
@@ -79,7 +79,8 @@ CmdletsToExport = @(
 'Update-MatchInFile',
 'Remove-LinesFromFile',
 'Enable-MCPRemoteControl',
-'Disable-MCPRemoteControl'
+'Disable-MCPRemoteControl',
+'Get-MCPSession'
 )
 
 # Variables to export from this module

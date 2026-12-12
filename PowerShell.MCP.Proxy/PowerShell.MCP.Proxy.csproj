@@ -6,24 +6,25 @@
     <!-- Pin the bundled runtime pack to the latest patched 9.0.x. Dependabot
          flags this file for every .NET / ASP.NET Core advisory against the
          pinned pack (9.0.19/9.0.20: 14 alerts, CVE-2026-58280 … 96236;
-         9.0.21: CVE-2026-111497);
+         9.0.21: CVE-2026-111497; 9.0.22: CVE-2026-109475, 109476, 114149);
          raising this to the first patched version closes them. -->
-    <RuntimeFrameworkVersion>9.0.22</RuntimeFrameworkVersion>
+    <RuntimeFrameworkVersion>9.0.23</RuntimeFrameworkVersion>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>1.16.0.0</Version>
+    <Version>1.18.0.0</Version>
     <NoWarn>$(NoWarn);NETSDK1206</NoWarn>
 
-    <!-- Single-file deployment settings -->
-    <PublishSingleFile>true</PublishSingleFile>
-
-    <!-- File-size optimization settings -->
-    <PublishTrimmed>true</PublishTrimmed>
-    <TrimMode>full</TrimMode>
-    <PublishReadyToRun>false</PublishReadyToRun>
-
-    <!-- Performance optimization -->
-    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <!-- Native AOT. An MCP client starts a proxy for every session and gives it
+         a time limit (Claude Code: 30 s), and the trimmed single-file build spent
+         its start-up JIT-compiling: trimming rewrites the runtime's assemblies
+         and drops their precompiled code. Measured on Windows (2026-11-19):
+         initialize answered in 0.35-0.67 s with tools/list, 0.2-0.3 s CPU,
+         against 1.6-2.0 s and 1.5-1.7 s CPU (ReadyToRun: 0.9 s, 22.6 MB).
+         Native AOT does not compile across operating systems, so each RID is
+         published on its own OS: release.yml builds them; Build-AllPlatforms.ps1
+         builds win-x64 only. -->
+    <PublishAot>true</PublishAot>
+    <OptimizationPreference>Size</OptimizationPreference>
     <DebugType>embedded</DebugType>
 
     <!-- Suppress warnings (trimming-related) -->
@@ -40,9 +41,12 @@
     <PackageReference Include="ModelContextProtocol" Version="1.1.0" />
     <!-- Minimal dependency-injection set -->
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="9.0.9" />
+    <!-- ModelContextProtocol brings 10.0.3, which has two DoS vulnerabilities
+         (CVE-2026-128145, CVE-2026-136570); fixed in 10.0.16. -->
+    <PackageReference Include="System.Text.Json" Version="10.0.16" />
   </ItemGroup>
 
-  <!-- Trimming settings: protect required assemblies -->
+  <!-- Trimming settings (Native AOT trims too): protect required assemblies -->
   <ItemGroup>
     <TrimmerRootAssembly Include="PowerShell.MCP.Proxy" />
     <TrimmerRootAssembly Include="ModelContextProtocol" />

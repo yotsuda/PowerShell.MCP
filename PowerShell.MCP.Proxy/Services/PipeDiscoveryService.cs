@@ -39,7 +39,7 @@ public class PipeDiscoveryService : IPipeDiscoveryService
             if (!currentPids.Contains(pid))
             {
                 var reason = ClosedConsoleNotices.TakeReason(_sessionManager.ProxyPid, agentId, pid);
-                closedMessages.Add(ReportClosed(agentId, pid, reason));
+                if (ReportClosed(agentId, pid, reason) is { } line) closedMessages.Add(line);
             }
         }
 
@@ -59,7 +59,7 @@ public class PipeDiscoveryService : IPipeDiscoveryService
             if (pid == excludePid) continue;
             if (notes.TryGetValue(pid, out var reason) || !IsProcessAlive(pid))
             {
-                closedMessages.Add(ReportClosed(agentId, pid, reason));
+                if (ReportClosed(agentId, pid, reason) is { } line) closedMessages.Add(line);
             }
         }
 
@@ -70,12 +70,18 @@ public class PipeDiscoveryService : IPipeDiscoveryService
     /// The closed-console line for one PID, and the bookkeeping that goes with
     /// it: the display name is read BEFORE ClearDeadPipe forgets it, and the
     /// console leaves every tracking set so it is reported exactly once.
+    /// Null when this pipe was reported already.
     /// </summary>
-    private string ReportClosed(string agentId, int pid, string? reason)
+    private string? ReportClosed(string agentId, int pid, string? reason)
     {
         var name = _sessionManager.GetConsoleDisplayName(pid);
-        _sessionManager.ClearDeadPipe(agentId, ConsoleSessionManager.GetPipeNameForPids(_sessionManager.ProxyPid, agentId, pid));
-        return "  - " + ClosedConsoleNotices.Describe(name, reason, reason == null && IsProcessAlive(pid));
+        var pipeName = ConsoleSessionManager.GetPipeNameForPids(_sessionManager.ProxyPid, agentId, pid);
+        _sessionManager.ClearDeadPipe(agentId, pipeName);
+        if (!_sessionManager.TryMarkDeadPipeReported(pipeName)) return null;
+        // No "  - ": these lines are joined with no heading above them, so a
+        // list marker only pushed the ⚠ off the start of the response (seen
+        // 2026-11-19); wait_for_completion's own line never had one.
+        return ClosedConsoleNotices.Describe(name, reason, reason == null && IsProcessAlive(pid));
     }
 
     private static bool IsProcessAlive(int pid) => ClosedConsoleNotices.IsProcessAlive(pid);
@@ -93,6 +99,10 @@ public class PipeDiscoveryService : IPipeDiscoveryService
         var seconds = status.Duration is > 0 ? $", {status.Duration:F1}s" : "";
         if (status.Status == PipeStatus.AwaitingInput)
             return $"{displayName} was waiting for input" + (string.IsNullOrEmpty(status.Message) ? "" : $" ({status.Message})");
+        if (status.CancelledSecondsAgo is double cancelled)
+            return status.Reason == PipeStatus.CancelledCommand
+                ? $"{displayName} was not back at its prompt yet after the cancelled command ({status.Pipeline}, cancelled {cancelled:F1}s ago)"
+                : $"{displayName} was still stopping the cancelled command ({status.Pipeline}, cancelled {cancelled:F1}s ago)";
         var doing = status.Pipeline == "(user command)" ? "user command" : status.Pipeline ?? status.Status ?? "busy";
         return $"{displayName} was busy ({doing}{seconds})";
     }
@@ -101,15 +111,17 @@ public class PipeDiscoveryService : IPipeDiscoveryService
     /// The closed-console line for a pipe that stopped answering, with the
     /// console's own reason when it left one, or the fact that its process
     /// is still there when it is. Reads the display name before the caller
-    /// clears the pipe.
+    /// clears the pipe. Null when this pipe was reported already: on Linux and
+    /// macOS a socket that could not be removed is found by every scan.
     /// </summary>
-    private string DescribeDeadPipe(string agentId, string pipeName)
+    private string? DescribeDeadPipe(string agentId, string pipeName)
     {
+        if (!_sessionManager.TryMarkDeadPipeReported(pipeName)) return null;
         var name = _sessionManager.GetConsoleDisplayName(pipeName);
         var pid = ConsoleSessionManager.GetPidFromPipeName(pipeName);
         var reason = pid.HasValue ? ClosedConsoleNotices.TakeReason(_sessionManager.ProxyPid, agentId, pid.Value) : null;
         var alive = reason == null && pid.HasValue && IsProcessAlive(pid.Value);
-        return "  - " + ClosedConsoleNotices.Describe(name, reason, alive);
+        return ClosedConsoleNotices.Describe(name, reason, alive);
     }
 
     /// <inheritdoc />
@@ -142,7 +154,8 @@ public class PipeDiscoveryService : IPipeDiscoveryService
                 // itself while this console stayed ready would otherwise never
                 // be reported — this path is the one every routine call takes.
                 var vanished = DetectVanishedConsoles(agentId, activePipeStatus.Pid > 0 ? activePipeStatus.Pid : ConsoleSessionManager.GetPidFromPipeName(activePipe));
-                return new PipeDiscoveryResult(activePipe, false, vanished, null, activePipeStatus.Cwd);
+                return new PipeDiscoveryResult(activePipe, false, vanished, null, activePipeStatus.Cwd,
+                    AiResultCached: activePipeStatus.Status == PipeStatus.Completed);
             }
         }
 
@@ -162,13 +175,14 @@ public class PipeDiscoveryService : IPipeDiscoveryService
             {
                 var line = DescribeDeadPipe(agentId, activePipe);
                 _sessionManager.ClearDeadPipe(agentId, activePipe);
-                closedMessages.Add(line);
+                if (line != null) closedMessages.Add(line);
             }
             else if (activePipeStatus.IsReady())
             {
                 // Became ready between fast path and slow path (after DetectClosedConsoles)
                 if (activePipeStatus.Pid > 0) _sessionManager.UnmarkPipeBusy(agentId, activePipeStatus.Pid);
-                return new PipeDiscoveryResult(activePipe, false, closedMessages, null, activePipeStatus.Cwd);
+                return new PipeDiscoveryResult(activePipe, false, closedMessages, null, activePipeStatus.Cwd,
+                    AiResultCached: activePipeStatus.Status == PipeStatus.Completed);
             }
             else // busy
             {
@@ -192,7 +206,7 @@ public class PipeDiscoveryService : IPipeDiscoveryService
             {
                 var line = DescribeDeadPipe(agentId, pipeName);
                 _sessionManager.ClearDeadPipe(agentId, pipeName);
-                closedMessages.Add(line);
+                if (line != null) closedMessages.Add(line);
                 continue;
             }
 
@@ -206,6 +220,9 @@ public class PipeDiscoveryService : IPipeDiscoveryService
             if (status.Pid > 0) _sessionManager.MarkPipeBusy(agentId, status.Pid);
             allPipesStatus.Add($"  - {pipeName}: {status.Status} (pipeline: {status.Pipeline ?? "unknown"}, duration: {status.Duration:F1}s)");
         }
+
+        // Linux/macOS housekeeping: sockets of earlier sessions' dead consoles.
+        _sessionManager.SweepOrphanedSockets();
 
         // Step 3: Check unowned pipes (user-started consoles not yet claimed
         // by any proxy). Caller can opt out via includeUnowned=false — see

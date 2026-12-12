@@ -45,6 +45,13 @@ public class ConsumeOutputParams : PowerShellMcpParams
     public override string Name { get; } = "consume_output";
 }
 
+// What the AI command running in a console has shown so far (close_console, #61).
+public class RunningOutputParams : PowerShellMcpParams
+{
+    [JsonPropertyName("name")]
+    public override string Name { get; } = "running_output";
+}
+
 // Pushes a tool response back into a console's cache after the MCP client
 // cancelled the call it was meant for. See PowerShellTools.StashIfCancelledAsync.
 public class CacheOutputParams : PowerShellMcpParams
@@ -72,6 +79,15 @@ public class GetStatusResponse
     public double? Duration { get; set; }
     [JsonPropertyName("reason")]
     public string? Reason { get; set; }
+
+    /// <summary>
+    /// Seconds since a cancel reached the AI command this busy console is
+    /// still on: stopping it (reason mcp_command, or a get_status "busy"), or
+    /// not yet back at its prompt after it (reason cancelled_command). Null
+    /// when no cancel is involved.
+    /// </summary>
+    [JsonPropertyName("cancelledSecondsAgo")]
+    public double? CancelledSecondsAgo { get; set; }
 
     [JsonPropertyName("result")]
     public string? Result { get; set; }
@@ -196,6 +212,14 @@ public class CommandAckResponse
 
     [JsonPropertyName("status")]
     public string? Status { get; set; }
+
+    /// <summary>
+    /// cancel only: processes the command had started that were still running
+    /// 2 s after the Ctrl+C and were ended ("name (pid N)"). Windows; null or
+    /// empty otherwise.
+    /// </summary>
+    [JsonPropertyName("ended")]
+    public List<string>? Ended { get; set; }
 }
 
 [JsonSerializable(typeof(CommandAckResponse))]

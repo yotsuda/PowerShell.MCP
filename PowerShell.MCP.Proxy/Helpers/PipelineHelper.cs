@@ -37,6 +37,23 @@ public static partial class PipelineHelper
             .Select(b => b!.Trim('\r', '\n')));
 
     /// <summary>
+    /// Where the last pipeline in <paramref name="output"/> ended: the path of the
+    /// last status line's <c>| Location [Provider]: path</c> (the console's
+    /// <c>(Get-Location).Path</c> when that result was made, the form get_status
+    /// reports as cwd). Null when there is no such line. Status lines carry
+    /// <c>| Window: </c> before it, which a command's own output rarely does.
+    /// </summary>
+    public static string? LastResultLocation(string? output)
+    {
+        if (string.IsNullOrEmpty(output)) return null;
+        var matches = ResultLocationRegex().Matches(output);
+        return matches.Count == 0 ? null : matches[^1].Groups["path"].Value;
+    }
+
+    [GeneratedRegex(@"^.*\| Window: .*\| Location \[[^\]\r\n]+\]: (?<path>[^\r\n]+?)[ \t]*\r?$", RegexOptions.Multiline)]
+    private static partial Regex ResultLocationRegex();
+
+    /// <summary>
     /// Prefix that marks a status line as belonging to a console other than
     /// the one this tool call ran on, so the AI can tell its own result apart
     /// from other consoles' reports without inferring it from block order.
@@ -44,14 +61,21 @@ public static partial class PipelineHelper
     public const string OtherConsoleMarker = "[other console] ";
 
     /// <summary>
-    /// Prefixes every status line (✓ / ✗ / ⧗ Pipeline ...) in a block with
-    /// <see cref="OtherConsoleMarker"/>. A single console's drained output can
-    /// hold several joined results, hence every line rather than just the first.
+    /// Prefixes every status line in a block with <see cref="OtherConsoleMarker"/>.
+    /// A single console's drained output can hold several joined results, hence
+    /// every line rather than just the first.
     /// </summary>
+    /// <remarks>
+    /// A status line is "icon text | Window: …" (the console's BuildStatusLine)
+    /// or the proxy's fallback "⧗ | PID #…". Only "✓/✗/⧗ Pipeline …" used to be
+    /// matched, so "⧗ User command running | Window: …" and the fallback went
+    /// unmarked (seen 2026-11-19). An output line rarely holds "| Window: " or
+    /// "| PID #" right after an icon at its start.
+    /// </remarks>
     public static string MarkOtherConsole(string block)
         => StatusLineStartRegex().Replace(block, OtherConsoleMarker);
 
-    [GeneratedRegex(@"^(?=[✓✗⧗] Pipeline )", RegexOptions.Multiline)]
+    [GeneratedRegex(@"^(?=[✓✗⧗⚠⌨⊘●] [^\r\n|]*\| (?:Window: |PID #))", RegexOptions.Multiline)]
     private static partial Regex StatusLineStartRegex();
 
     /// <summary>
@@ -124,8 +148,13 @@ public static partial class PipelineHelper
     /// target equals the pre-execution cwd AND the pipeline left the console
     /// at that same cwd — i.e. the prefix did nothing. Returns null otherwise
     /// (including when either cwd is unknown or not a filesystem path).
+    /// <paramref name="newConsole"/>: this call started, switched to or first
+    /// attached to a console. "The location persists" would then be a wrong
+    /// reason — the console is not the one the AI's last command ran in — so
+    /// the hint names the right one: a replacement console runs a pipeline
+    /// only where the AI's last command ended, and holds it back otherwise.
     /// </summary>
-    public static string? CheckRedundantLeadingCd(string pipeline, string? preCwd, string? postCwd)
+    public static string? CheckRedundantLeadingCd(string pipeline, string? preCwd, string? postCwd, bool newConsole = false)
     {
         if (string.IsNullOrEmpty(preCwd) || string.IsNullOrEmpty(postCwd)) return null;
         var match = LeadingSetLocationRegex().Match(pipeline);
@@ -149,7 +178,10 @@ public static partial class PipelineHelper
             var normTarget = Path.TrimEndingDirectorySeparator(Path.GetFullPath(arg, normPre));
             if (!string.Equals(normPre, normTarget, comparison) || !string.Equals(normPre, normPost, comparison))
                 return null;
-            return $"💡 Unnecessary leading `{match.Groups["verb"].Value}`: the location persists across execute_command calls. Omit it next time.";
+            var verb = match.Groups["verb"].Value;
+            return newConsole
+                ? $"💡 Unnecessary leading `{verb}`: even when a console is replaced, a pipeline runs only where your last command ended — otherwise it is held back and you are told where the console is. Omit it next time."
+                : $"💡 Unnecessary leading `{verb}`: the location persists across execute_command calls. Omit it next time.";
         }
         catch
         {
