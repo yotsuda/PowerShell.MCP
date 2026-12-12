@@ -722,6 +722,66 @@ public class TextFileUtilityTests
         }
     }
 
+    [Fact]
+    public void ReplaceFileAtomic_OnUnix_KeepsTheFileMode()
+    {
+        // rename(2) would leave the target with the temp file's mode; an edited script
+        // must stay executable. Windows keeps attributes in File.Replace itself.
+        if (OperatingSystem.IsWindows())
+            return;
+
+        var targetFile = Path.GetTempFileName();
+        var tempFile = Path.GetTempFileName();
+        File.WriteAllText(targetFile, "#!/bin/sh\necho original\n");
+        File.WriteAllText(tempFile, "#!/bin/sh\necho new\n");
+        var mode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+                   UnixFileMode.GroupRead | UnixFileMode.GroupExecute;
+        File.SetUnixFileMode(targetFile, mode);
+
+        try
+        {
+            TextFileUtility.ReplaceFileAtomic(targetFile, tempFile);
+
+            Assert.Equal("#!/bin/sh\necho new\n", File.ReadAllText(targetFile));
+            Assert.Equal(mode, File.GetUnixFileMode(targetFile));
+        }
+        finally
+        {
+            if (File.Exists(targetFile))
+                File.Delete(targetFile);
+            if (File.Exists(tempFile))
+                File.Delete(tempFile);
+        }
+    }
+
+    [Fact]
+    public void ReplaceFileAtomic_OnUnix_RefusesAReadOnlyFile()
+    {
+        // rename(2) only needs the directory writable, so without a check a file its
+        // owner made read-only would be replaced. Windows refuses it in File.Replace.
+        if (OperatingSystem.IsWindows())
+            return;
+
+        var targetFile = Path.GetTempFileName();
+        var tempFile = Path.GetTempFileName();
+        File.WriteAllText(targetFile, "original");
+        File.WriteAllText(tempFile, "new");
+        File.SetUnixFileMode(targetFile, UnixFileMode.UserRead | UnixFileMode.GroupRead);
+
+        try
+        {
+            Assert.Throws<UnauthorizedAccessException>(() => TextFileUtility.ReplaceFileAtomic(targetFile, tempFile));
+            Assert.Equal("original", File.ReadAllText(targetFile));
+        }
+        finally
+        {
+            File.SetUnixFileMode(targetFile, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            File.Delete(targetFile);
+            if (File.Exists(tempFile))
+                File.Delete(tempFile);
+        }
+    }
+
     // ======================================================================
     // TryUpgradeEncodingIfNeeded Tests
     // ======================================================================

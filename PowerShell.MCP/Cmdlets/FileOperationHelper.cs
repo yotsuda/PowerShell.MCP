@@ -83,6 +83,18 @@ internal static class FileOperationHelper
             return;
         }
 
+        // On Linux/macOS File.Replace is rename(2), which needs write permission on the directory
+        // only: it would replace a file its owner made read-only, and leave it with the temp
+        // file's mode (a script would lose its execute bit). Windows refuses a read-only target
+        // and keeps the file's attributes itself. Opening the target for writing fails as Windows
+        // would, and the mode is put back after the swap.
+        UnixFileMode? mode = null;
+        if (!OperatingSystem.IsWindows())
+        {
+            using (new FileStream(targetPath, FileMode.Open, FileAccess.Write, FileShare.ReadWrite)) { }
+            mode = File.GetUnixFileMode(targetPath);
+        }
+
         // Randomized like the temp file rather than a fixed "<target>.tmp": a fixed name collides
         // when the same file is edited concurrently, and — because File.Replace can create the
         // backup before failing — a leftover from an earlier failure makes every later replace
@@ -116,6 +128,9 @@ internal static class FileOperationHelper
             // or File.Replace failed with the target untouched, or the fallback restored it.
             TryDeleteQuietly(backupTemp);
         }
+
+        if (mode is { } original && !OperatingSystem.IsWindows())
+            File.SetUnixFileMode(targetPath, original);
     }
 
     private static string CreateBackupTempPath(string targetPath)

@@ -32,6 +32,7 @@ sections at the TOP of the file; keep older sections for history.
 
 ## Bug Fixes
 - **System.Text.Json 10.0.16 in the proxy.** ModelContextProtocol 1.1.0 brings System.Text.Json 10.0.3, which has two high-severity denial-of-service vulnerabilities (CVE-2026-128145, CVE-2026-136570). The proxy now references 10.0.16, where both are fixed.
+- **On Linux and macOS, the file cmdlets no longer overwrite a read-only file, and keep the file's permissions.** `Add-LinesToFile`, `Update-LinesInFile`, `Update-MatchInFile` and `Remove-LinesFromFile` write a new file and swap it in, which on these systems ignores the file's own permissions: they changed a read-only file, and left an edited file with default permissions, so a script lost its execute bit. They now refuse a file you cannot write, as on Windows, and keep its permissions.
 
 ## Deprecations
 - **`Register-PwshToClaudeCode`, `Register-PwshToClaudeDesktop` and `Register-PwshToOpenCode` still work, and warn that they are obsolete.** Each does what `Add-PwshMcp` does for its client. They will be removed in a later version: change scripts and notes that call them to `Add-PwshMcp`.
@@ -39,6 +40,7 @@ sections at the TOP of the file; keep older sections for history.
 ## Internal
 - **A console that is not back at its prompt 30 s after a cancel writes a diagnostic log** to `PowerShell.MCP.Diagnostics\stall-<pid>-<time>.log` in the temp folder (`%TEMP%` on Windows): the engine's recent steps, the console's input mode and pending input, and its child processes, with the time it got back added later. It is there to find out why a console has twice taken over ten minutes to come back after a cancel, and changes nothing in how consoles behave. If it happens to you, please attach that file to an issue.
 - **Releases are signed through Azure Key Vault.** The code-signing key never leaves Key Vault and is no longer stored on GitHub; the release job signs in to Azure by OIDC and checks the signer's thumbprint. The GitHub workflows only read the repository by default, keep no token after checkout, pin actions to commits, and run on Node 24.
+- **CI runs the Pester tests on Windows, Linux and macOS.** They test the file cmdlets and `Add-PwshMcp`, and had only been run by hand on Windows.
 
 # Version: 1.17.2
 
