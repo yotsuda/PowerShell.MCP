@@ -174,19 +174,21 @@ Set these as user or system environment variables, not in the MCP client's `env`
 
 By default, PowerShell.MCP saves command output longer than 15,000 characters to a temporary file and returns a head-and-tail preview. Set `POWERSHELL_MCP_OUTPUT_TRUNCATION_THRESHOLD` to an integer greater than 3,000 to change the threshold. Unset or invalid values use the 15,000-character default.
 
-On **Windows**, set a user environment variable for new PowerShell consoles. This example sets the threshold to 2,097,152 characters.
+Every character returned is context the AI spends, and most clients cap a tool result themselves (Claude Code: `MAX_MCP_OUTPUT_TOKENS`, 25,000 tokens by default), so a threshold beyond what the client accepts gains nothing.
+
+On **Windows**, set a user environment variable for new PowerShell consoles. This example sets the threshold to 50,000 characters.
 
 ```powershell
 [Environment]::SetEnvironmentVariable(
     'POWERSHELL_MCP_OUTPUT_TRUNCATION_THRESHOLD',
-    '2097152',
+    '50000',
     'User')
 ```
 
 On **Linux and macOS**, run this in the PowerShell console that handles MCP commands. To keep the setting, add the same line to the PowerShell profile loaded by that console.
 
 ```powershell
-$env:POWERSHELL_MCP_OUTPUT_TRUNCATION_THRESHOLD = '2097152'
+$env:POWERSHELL_MCP_OUTPUT_TRUNCATION_THRESHOLD = '50000'
 ```
 
 ### Timeout ceiling

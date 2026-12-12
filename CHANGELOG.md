@@ -17,11 +17,6 @@ without a matching section here fails the workflow on purpose. Add new version
 sections at the TOP of the file; keep older sections for history.
 -->
 
-# Version: 1.18.1
-
-## Improvements
-- **The output truncation threshold is configurable.** Set `POWERSHELL_MCP_OUTPUT_TRUNCATION_THRESHOLD` to an integer greater than 3,000 characters. New console processes use the setting. Unset or invalid values use the 15,000-character default.
-
 # Version: 1.18.0
 
 ## Highlights
@@ -31,6 +26,7 @@ sections at the TOP of the file; keep older sections for history.
 
 ## Improvements
 - **`close_console` returns the output of the command it ends** ([#61](https://github.com/yotsuda/PowerShell.MCP/issues/61)). A command that `close_console` kills never finishes, so its result was never built, and the AI got only "✓ Closed console". Now the response also carries what the command had shown in its console until then, under its own heading ("⚠ What the command still running had shown in its console when the console was closed"): its output, warnings and errors, `Write-Host` lines and a native program's output, as plain text, the last 16 KB at most. The console keeps this text while an AI command runs and gives it from its pipe thread, without waiting for the command; a console that does not answer within 2 s is closed anyway. Output PowerShell had not written yet is not there: chiefly a table, which `Out-Host` holds back until more objects arrive or the pipeline ends.
+- **The output truncation threshold can be changed.** Output longer than 15,000 characters is saved to a file and the AI gets its head and tail; set `POWERSHELL_MCP_OUTPUT_TRUNCATION_THRESHOLD` to another character count, above 3,000, to move that limit. The console reads it on every command; an unset or invalid value keeps 15,000. Thanks to [@sharpninja](https://github.com/sharpninja) for the change ([#67](https://github.com/yotsuda/PowerShell.MCP/pull/67)).
 - **`Get-MCPSession` groups its table by client,** each group under a "Client:" heading, with unowned consoles last. Within a client, sessions with a name come first, by name, then the others by ProxyPid; within a session, the main agent's consoles come before its sub-agents'. A new **Agent** column shows `default` for the main agent and `sa-...` for a sub-agent, so the order can be read from the table.
 
 ## Bug Fixes

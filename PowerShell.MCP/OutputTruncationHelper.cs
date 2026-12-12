@@ -7,12 +7,6 @@ namespace PowerShell.MCP;
 /// Truncates large command output to preserve AI context window budget.
 /// Saves the full output to a temp file so the AI can retrieve it via Read tool if needed.
 /// </summary>
-/// <remarks>
-/// <para>Change log:</para>
-/// <para>2026-11-16: Added a validated environment-variable override for the output
-/// truncation threshold at the operator's request. This repository has no canonical
-/// requirement or acceptance-criterion ID for the change.</para>
-/// </remarks>
 public static class OutputTruncationHelper
 {
     internal const string TruncationThresholdEnvironmentVariable =
