@@ -106,7 +106,7 @@ Describe "Add-LinesToFile Integration Tests" {
             $result[-1] | Should -Be $testContent
         }
 
-        It "appending Japanese to an ASCII file automatically upgrades it to UTF-8" {
+        It "appending Japanese to an ASCII file writes UTF-8" {
             # Create a file with ASCII encoding
             $asciiFile = [System.IO.Path]::GetTempFileName()
             [System.IO.File]::WriteAllLines($asciiFile, @("Line 1", "Line 2"), [System.Text.Encoding]::ASCII)
@@ -119,13 +119,8 @@ Describe "Add-LinesToFile Integration Tests" {
                 $detectedText | Should -Not -BeNullOrEmpty
                 
                 # Append content containing Japanese (without specifying the Encoding parameter)
-                $infoMessages = @()
-                Add-LinesToFile -Path $asciiFile -Content "日本語のテスト" -InformationVariable infoMessages
-                
-                # Confirm the encoding-upgrade information message is emitted
-                $infoMessages | Should -Not -BeNullOrEmpty
-                $infoMessages.MessageData -join ' ' | Should -Match 'UTF-8'
-                
+                Add-LinesToFile -Path $asciiFile -Content "日本語のテスト"
+
                 # Confirm the file can be read as UTF-8
                 $result = Get-Content $asciiFile -Encoding UTF8
                 $result[-1] | Should -Be "日本語のテスト"

@@ -422,7 +422,7 @@ public class RemoveLinesFromFileCmdlet : TextFileCmdletBase
             }
             catch (Exception ex)
             {
-                WriteError(new ErrorRecord(ex, "RemoveLineFailed", ErrorCategory.WriteError, fileInfo.ResolvedPath));
+                WriteError(new ErrorRecord(EncodingHelper.Explain(ex, fileInfo.ResolvedPath), "RemoveLineFailed", ErrorCategory.WriteError, fileInfo.ResolvedPath));
             }
         }
     }

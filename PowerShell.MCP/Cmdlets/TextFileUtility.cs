@@ -477,25 +477,6 @@ public static class TextFileUtility
     }
 
     /// <summary>
-    /// Upgrades encoding to UTF-8 if necessary
-    /// Upgrades to UTF-8 when Content contains non-ASCII and current encoding is ASCII
-    /// </summary>
-    /// <param name="metadata">File metadata (encoding may be updated)</param>
-    /// <param name="contentLines">Array of lines to add/update</param>
-    /// <param name="encodingExplicitlySpecified">Whether encoding is explicitly specified</param>
-    /// <param name="upgradeMessage">Message if upgraded (null if not upgraded)</param>
-    /// <returns>true if encoding was upgraded, false otherwise</returns>
-    public static bool TryUpgradeEncodingIfNeeded(
-        FileMetadata metadata,
-        string[] contentLines,
-        bool encodingExplicitlySpecified,
-        out string? upgradeMessage)
-    {
-        return EncodingHelper.TryUpgradeEncodingIfNeeded(
-            metadata, contentLines, encodingExplicitlySpecified, out upgradeMessage);
-    }
-
-    /// <summary>
     /// Reads lines from a file with FileShare.ReadWrite to allow reading files locked by other processes.
     /// Useful for reading log files that are being written to by another application.
     /// </summary>
@@ -512,5 +493,15 @@ public static class TextFileUtility
         {
             yield return line;
         }
+    }
+
+    /// <summary>
+    /// The whole text of a file, read the way <see cref="ReadLinesShared"/> reads it.
+    /// </summary>
+    public static string ReadAllTextShared(string path, Encoding encoding)
+    {
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new StreamReader(fs, encoding, detectEncodingFromByteOrderMarks: true);
+        return reader.ReadToEnd();
     }
 }

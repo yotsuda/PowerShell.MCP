@@ -21,7 +21,7 @@ internal static class FileMetadataHelper
         int headerLength = 0;
         int tailLength = 0;
 
-        using (var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.SequentialScan))
+        using (var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.SequentialScan))
         {
             // Read header
             headerLength = stream.Read(headerBytes, 0, headerBytes.Length);
@@ -86,27 +86,23 @@ internal static class FileMetadataHelper
         return (newlineSequence, hasTrailingNewline);
     }
 
-    private static bool HasNonAscii(byte[] bytes, int length)
+    /// <summary>
+    /// A truncated sample may end inside a multi-byte sequence, so up to
+    /// three trailing bytes may be dropped then. A complete text that ends in
+    /// such a byte is not UTF-8 ("café" in windows-1252).
+    /// </summary>
+    private static bool IsValidUtf8(ReadOnlySpan<byte> sample, bool truncated)
     {
-        for (int i = 0; i < length; i++)
-            if (bytes[i] >= 0x80) return true;
-        return false;
-    }
-
-    // The sample is a prefix of the file and may end inside a multi-byte
-    // sequence, so up to three trailing bytes are dropped before the sample
-    // is called invalid.
-    private static bool IsValidUtf8Prefix(byte[] bytes, int length)
-    {
-        for (int trim = 0; trim <= 3 && trim < length; trim++)
-            if (System.Text.Unicode.Utf8.IsValid(bytes.AsSpan(0, length - trim))) return true;
+        for (int trim = 0; trim <= (truncated ? 3 : 0) && trim < sample.Length; trim++)
+            if (System.Text.Unicode.Utf8.IsValid(sample[..^trim])) return true;
         return false;
     }
 
     /// <summary>
     /// Detect encoding from bytes (without reading entire file)
     /// </summary>
-    internal static Encoding DetectEncodingFromBytes(byte[] bytes, int length)
+    /// <param name="truncated">The file goes on after these bytes.</param>
+    internal static Encoding DetectEncodingFromBytes(byte[] bytes, int length, bool truncated = false)
     {
         if (length == 0)
             return new UTF8Encoding(false);
@@ -130,9 +126,12 @@ internal static class FileMetadataHelper
         // windows-1252; the edit cmdlets then wrote the file back in that code
         // page, and the characters the edit added became bytes that are not
         // UTF-8. A multi-byte sequence that validates is next to impossible
-        // to meet by chance in legacy-encoded text. Pure ASCII and invalid
-        // UTF-8 go on to the guesser as before.
-        if (HasNonAscii(bytes, length) && IsValidUtf8Prefix(bytes, length))
+        // to meet by chance in legacy-encoded text. Pure ASCII is UTF-8 too,
+        // so that non-ASCII text can be added to it; only the ESC of
+        // ISO-2022-JP makes 7-bit text a question for the guesser.
+        var sample = bytes.AsSpan(0, length);
+        bool ascii = sample.IndexOfAnyExceptInRange((byte)0, (byte)0x7F) < 0;
+        if (ascii ? !sample.Contains((byte)0x1B) : IsValidUtf8(sample, truncated))
             return new UTF8Encoding(false);
 
         // Use Ude library for detection (already optimized to use only header)
@@ -149,7 +148,7 @@ internal static class FileMetadataHelper
                     var detectedEncoding = Encoding.GetEncoding(detector.Charset);
                     // If detected as UTF-8 variant, use BOM-less UTF-8
                     // (BOM was already checked above and not found)
-                    if (detectedEncoding is UTF8Encoding)
+                    if (detectedEncoding is UTF8Encoding || detectedEncoding.CodePage == Encoding.ASCII.CodePage)
                     {
                         return new UTF8Encoding(false);
                     }
@@ -166,18 +165,7 @@ internal static class FileMetadataHelper
             // Ude library not available or failed, use fallback
         }
 
-        // Fallback: Check if valid UTF-8 (using header bytes only)
-        try
-        {
-            var utf8 = new UTF8Encoding(false, true);
-            utf8.GetString(bytes, 0, length);  // Throws if not valid UTF-8
-            return new UTF8Encoding(false);
-        }
-        catch
-        {
-            // Not valid UTF-8, assume system default
-            return Encoding.Default;
-        }
+        return new UTF8Encoding(false);
     }
 
     /// <summary>
@@ -222,12 +210,12 @@ internal static class FileMetadataHelper
         // Even for 1GB file, only reads 68KB!
         var (headerBytes, headerLength, tailBytes, tailLength) = ReadFilePartially(filePath, fileInfo.Length);
 
-        var encoding = DetectEncodingFromBytes(headerBytes, headerLength);
+        var encoding = EncodingHelper.DetectEncoding(filePath);
         var (newline, hasTrailing) = DetectNewlineFromBytes(headerBytes, headerLength, tailBytes, tailLength, encoding, fileInfo.Length);
 
         return new TextFileUtility.FileMetadata
         {
-            Encoding = encoding,
+            Encoding = EncodingHelper.Strict(encoding),
             NewlineSequence = newline,
             HasTrailingNewline = hasTrailing
         };
@@ -252,7 +240,7 @@ internal static class FileMetadataHelper
 
             return new TextFileUtility.FileMetadata
             {
-                Encoding = defaultEncoding,
+                Encoding = EncodingHelper.Strict(defaultEncoding),
                 NewlineSequence = Environment.NewLine,
                 HasTrailingNewline = false
             };
@@ -271,7 +259,7 @@ internal static class FileMetadataHelper
 
                 return new TextFileUtility.FileMetadata
                 {
-                    Encoding = encoding,
+                    Encoding = EncodingHelper.Strict(encoding),
                     NewlineSequence = newline,
                     HasTrailingNewline = hasTrailing
                 };

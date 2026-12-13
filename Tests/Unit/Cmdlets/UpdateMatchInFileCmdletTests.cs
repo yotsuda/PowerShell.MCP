@@ -54,7 +54,7 @@ public class UpdateMatchInFileCmdletTests : IDisposable
     }
 
     [Fact]
-    public void EncodingHelper_DetectsAsciiCorrectly()
+    public void EncodingHelper_TakesAsciiForUtf8()
     {
         // Arrange: Create ASCII file
         var testFile = Path.GetTempFileName();
@@ -65,121 +65,13 @@ public class UpdateMatchInFileCmdletTests : IDisposable
             // Act: Detect encoding
             var encoding = EncodingHelper.DetectEncoding(testFile);
 
-            // Assert: Detected as ASCII
-            Assert.Equal(20127, encoding.CodePage); // US-ASCII
+            // Assert: UTF-8, so that non-ASCII text can be added without '?'
+            Assert.Equal(65001, encoding.CodePage);
         }
         finally
         {
             if (File.Exists(testFile)) File.Delete(testFile);
         }
-    }
-
-    [Fact]
-    public void EncodingHelper_UpgradeLogic_WorksWithNonAsciiReplacement()
-    {
-        // Arrange: ASCII metadata and array containing non-ASCII characters
-        var metadata = new TextFileUtility.FileMetadata
-        {
-            Encoding = Encoding.ASCII,
-            NewlineSequence = "\r\n",
-            HasTrailingNewline = true
-        };
-
-        string[] contentWithNonAscii = ["こんにちは", "世界"];
-
-        // Act: Check if upgrade is needed
-        bool upgraded = EncodingHelper.TryUpgradeEncodingIfNeeded(
-            metadata,
-            contentWithNonAscii,
-            false, // Encoding not explicitly specified
-            out string? upgradeMessage
-        );
-
-        // Assert: Upgraded to UTF-8
-        Assert.True(upgraded);
-        Assert.NotNull(upgradeMessage);
-        Assert.Equal(65001, metadata.Encoding.CodePage); // UTF-8
-    }
-
-    [Fact]
-    public void EncodingHelper_DoesNotUpgrade_WhenEncodingExplicitlySpecified()
-    {
-        // Arrange: ASCII metadata and non-ASCII characters
-        var metadata = new TextFileUtility.FileMetadata
-        {
-            Encoding = Encoding.ASCII,
-            NewlineSequence = "\r\n",
-            HasTrailingNewline = true
-        };
-
-        string[] contentWithNonAscii = ["こんにちは"];
-
-        // Act: When encoding is explicitly specified
-        bool upgraded = EncodingHelper.TryUpgradeEncodingIfNeeded(
-            metadata,
-            contentWithNonAscii,
-            true, // Encoding explicitly specified
-            out string? upgradeMessage
-        );
-
-        // Assert: Not upgraded
-        Assert.False(upgraded);
-        Assert.Null(upgradeMessage);
-        Assert.Equal(20127, metadata.Encoding.CodePage); // Still ASCII
-    }
-
-    [Fact]
-    public void EncodingHelper_DoesNotUpgrade_WhenContentIsAsciiOnly()
-    {
-        // Arrange: ASCII metadata and array with ASCII characters only
-        var metadata = new TextFileUtility.FileMetadata
-        {
-            Encoding = Encoding.ASCII,
-            NewlineSequence = "\r\n",
-            HasTrailingNewline = true
-        };
-
-        string[] asciiContent = ["Hello", "World"];
-
-        // Act: Upgrade check
-        bool upgraded = EncodingHelper.TryUpgradeEncodingIfNeeded(
-            metadata,
-            asciiContent,
-            false,
-            out string? upgradeMessage
-        );
-
-        // Assert: Not upgraded
-        Assert.False(upgraded);
-        Assert.Null(upgradeMessage);
-        Assert.Equal(20127, metadata.Encoding.CodePage); // Still ASCII
-    }
-
-    [Fact]
-    public void EncodingHelper_DoesNotUpgrade_WhenAlreadyUtf8()
-    {
-        // Arrange: UTF-8 metadata
-        var metadata = new TextFileUtility.FileMetadata
-        {
-            Encoding = new UTF8Encoding(false),
-            NewlineSequence = "\r\n",
-            HasTrailingNewline = true
-        };
-
-        string[] contentWithNonAscii = ["こんにちは"];
-
-        // Act: Upgrade check
-        bool upgraded = EncodingHelper.TryUpgradeEncodingIfNeeded(
-            metadata,
-            contentWithNonAscii,
-            false,
-            out string? upgradeMessage
-        );
-
-        // Assert: Not upgraded since already UTF-8
-        Assert.False(upgraded);
-        Assert.Null(upgradeMessage);
-        Assert.Equal(65001, metadata.Encoding.CodePage); // Remains UTF-8
     }
 
     [Theory]

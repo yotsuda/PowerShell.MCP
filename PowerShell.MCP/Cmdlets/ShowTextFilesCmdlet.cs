@@ -312,7 +312,7 @@ public class ShowTextFilesCmdlet : TextFileCmdletBase
     private bool ShowWithContainsMultiline(string inputPath, string filePath, System.Text.Encoding? encoding)
     {
         var metadata = TextFileUtility.DetectFileMetadata(filePath, Encoding);
-        var content = File.ReadAllText(filePath, encoding ?? metadata.Encoding);
+        var content = TextFileUtility.ReadAllTextShared(filePath, encoding ?? EncodingHelper.Lenient(metadata.Encoding));
 
         // Normalize Contains newlines to match file's newline sequence
         var normalizedContains = Contains!

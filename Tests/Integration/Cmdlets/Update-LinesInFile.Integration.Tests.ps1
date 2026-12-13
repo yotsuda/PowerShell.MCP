@@ -103,7 +103,7 @@ Describe "Update-LinesInFile Integration Tests" {
             $result[0] | Should -Be $content
         }
 
-        It "updating an ASCII file with Japanese automatically upgrades it to UTF-8" {
+        It "updating an ASCII file with Japanese writes UTF-8" {
             # Create a file with ASCII encoding
             $asciiFile = [System.IO.Path]::GetTempFileName()
             [System.IO.File]::WriteAllLines($asciiFile, @("Line 1", "Line 2", "Line 3"), [System.Text.Encoding]::ASCII)
@@ -116,13 +116,8 @@ Describe "Update-LinesInFile Integration Tests" {
                 $detectedText | Should -Not -BeNullOrEmpty
                 
                 # Update the line with content containing Japanese (without specifying the Encoding parameter)
-                $infoMessages = @()
-                Update-LinesInFile -Path $asciiFile -LineRange 2 -Content "日本語の更新テスト" -InformationVariable infoMessages
-                
-                # Confirm the encoding-upgrade information message is emitted
-                $infoMessages | Should -Not -BeNullOrEmpty
-                $infoMessages.MessageData -join ' ' | Should -Match 'UTF-8'
-                
+                Update-LinesInFile -Path $asciiFile -LineRange 2 -Content "日本語の更新テスト"
+
                 # Confirm the file can be read as UTF-8
                 $result = Get-Content $asciiFile -Encoding UTF8
                 $result[1] | Should -Be "日本語の更新テスト"

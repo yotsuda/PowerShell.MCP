@@ -11,30 +11,87 @@ public static class EncodingHelper
     private const int DetectionBufferSize = 65536; // 64KB
 
     /// <summary>
-    /// Detect encoding from file (BOM detection + heuristic)
-    /// ULTRA-OPTIMIZED: Only reads first 64KB instead of entire file
+    /// Detects from the first 64 KB that say something about the encoding:
+    /// while a file holds only ASCII the reading goes on, because its first
+    /// other character may come late, and taking the file for ASCII would
+    /// turn that character into '?' when the file is written back.
     /// </summary>
     public static Encoding DetectEncoding(string filePath)
     {
-        var fileInfo = new FileInfo(filePath);
+        // Shared for writing too: a log that is still open can be read.
+        using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.SequentialScan);
 
-        // Empty file defaults to UTF-8
-        if (fileInfo.Length == 0)
-            return new UTF8Encoding(false);
+        var bytes = new byte[DetectionBufferSize];
+        int length = stream.ReadAtLeast(bytes, bytes.Length, throwOnEndOfStream: false);
 
-        // Read only first 64KB for detection
-        int bufferSize = (int)Math.Min(DetectionBufferSize, fileInfo.Length);
-        byte[] bytes = new byte[bufferSize];
-        int bytesRead;
-
-        using (var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.SequentialScan))
+        if (length == bytes.Length && IndexOfNonAscii(bytes) < 0)
         {
-            bytesRead = stream.Read(bytes, 0, bufferSize);
+            var next = new byte[DetectionBufferSize];
+            int read;
+            while ((read = stream.ReadAtLeast(next, next.Length, throwOnEndOfStream: false)) > 0)
+            {
+                int start = IndexOfNonAscii(next.AsSpan(0, read));
+                if (start < 0) continue;
+                length = read - start;
+                next.AsSpan(start, length).CopyTo(bytes);
+                length += stream.ReadAtLeast(bytes.AsSpan(length), bytes.Length - length, throwOnEndOfStream: false);
+                break;
+            }
         }
 
-        return FileMetadataHelper.DetectEncodingFromBytes(bytes, bytesRead);
+        bool truncated = length == bytes.Length && stream.ReadByte() >= 0;
+        return FileMetadataHelper.DetectEncodingFromBytes(bytes, length, truncated);
     }
 
+    private static int IndexOfNonAscii(ReadOnlySpan<byte> bytes) =>
+        bytes.IndexOfAnyExceptInRange((byte)0, (byte)0x7F);
+
+    /// <summary>
+    /// The encoding a file is read and written back with: a byte it does not
+    /// have, or a character it cannot hold, throws instead of becoming U+FFFD
+    /// or '?', so an edit never damages text silently.
+    /// </summary>
+    public static Encoding Strict(Encoding encoding)
+    {
+        var strict = (Encoding)encoding.Clone();
+        strict.DecoderFallback = DecoderFallback.ExceptionFallback;
+        strict.EncoderFallback = EncoderFallback.ExceptionFallback;
+        return strict;
+    }
+
+    /// <summary>
+    /// For text that is only shown, never written back: a bad byte shows as
+    /// U+FFFD rather than failing the whole read.
+    /// </summary>
+    public static Encoding Lenient(Encoding encoding)
+    {
+        var lenient = (Encoding)encoding.Clone();
+        lenient.DecoderFallback = DecoderFallback.ReplacementFallback;
+        return lenient;
+    }
+
+    /// <summary>
+    /// What went wrong, when <paramref name="ex"/> comes from a strict
+    /// encoding; otherwise <paramref name="ex"/> itself. Nothing was written
+    /// in either case: the edit cmdlets write to a temp file first.
+    /// </summary>
+    public static Exception Explain(Exception ex, string path) => ex switch
+    {
+        DecoderFallbackException => new InvalidDataException(
+            $"{path} holds bytes that are not valid in the encoding it was read with, and editing it would damage them. " +
+            "Nothing was written. Pass -Encoding if the file is in another encoding.", ex),
+        EncoderFallbackException enc => new InvalidDataException(
+            $"The new text has {DescribeChar(enc)}, which the encoding of {path} cannot hold. " +
+            "Nothing was written. Use characters it has, or convert the file to UTF-8 first.", ex),
+        _ => ex,
+    };
+
+    private static string DescribeChar(EncoderFallbackException ex)
+    {
+        int cp = ex.CharUnknownHigh != 0 ? char.ConvertToUtf32(ex.CharUnknownHigh, ex.CharUnknownLow) : ex.CharUnknown;
+        return cp is >= 0xD800 and <= 0xDFFF ? $"U+{cp:X4}" : $"'{char.ConvertFromUtf32(cp)}' (U+{cp:X4})";
+    }
 
     /// <summary>
     /// Fast encoding detection for read-only operations (BOM check only, defaults to UTF-8)
@@ -51,7 +108,7 @@ public static class EncodingHelper
         // BOM check only - fast path
         try
         {
-            using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 4, FileOptions.SequentialScan);
+            using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4, FileOptions.SequentialScan);
             Span<byte> bom = stackalloc byte[4];
             int bytesRead = stream.Read(bom);
 
@@ -170,37 +227,5 @@ public static class EncodingHelper
         }
 
         return DetectEncoding(filePath);
-    }
-
-    /// <summary>
-    /// Try to upgrade encoding if needed (ASCII → UTF-8 for non-ASCII content)
-    /// </summary>
-    public static bool TryUpgradeEncodingIfNeeded(
-        TextFileUtility.FileMetadata metadata,
-        string[] contentLines,
-        bool encodingExplicitlySpecified,
-        out string? upgradeMessage)
-    {
-        upgradeMessage = null;
-
-        // Don't upgrade if encoding explicitly specified
-        if (encodingExplicitlySpecified)
-            return false;
-
-        // Only upgrade ASCII
-        if (metadata.Encoding.CodePage != 20127) // US-ASCII
-            return false;
-
-        // Check for non-ASCII characters
-        bool containsNonAscii = contentLines.Any(line => line.Any(c => c > 127));
-
-        if (containsNonAscii)
-        {
-            metadata.Encoding = new UTF8Encoding(false);
-            upgradeMessage = "Content contains non-ASCII characters. Upgrading encoding to UTF-8.";
-            return true;
-        }
-
-        return false;
     }
 }

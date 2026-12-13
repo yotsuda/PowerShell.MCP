@@ -114,7 +114,7 @@ public class UpdateMatchInFileCmdlet : TextFileCmdletBase
             }
             catch (Exception ex)
             {
-                WriteError(new ErrorRecord(ex, "UpdateFailed", ErrorCategory.WriteError, fileInfo.ResolvedPath));
+                WriteError(new ErrorRecord(EncodingHelper.Explain(ex, fileInfo.ResolvedPath), "UpdateFailed", ErrorCategory.WriteError, fileInfo.ResolvedPath));
             }
         }
     }
@@ -126,13 +126,6 @@ public class UpdateMatchInFileCmdlet : TextFileCmdletBase
     private void ProcessStringReplacement(string originalPath, string resolvedPath)
     {
         var metadata = TextFileUtility.DetectFileMetadata(resolvedPath, Encoding);
-
-        // If Replacement contains non-ASCII chars, upgrade encoding to UTF-8
-        if (!string.IsNullOrEmpty(Replacement) &&
-            EncodingHelper.TryUpgradeEncodingIfNeeded(metadata, [Replacement], Encoding != null, out var upgradeMessage))
-        {
-            WriteInformation(upgradeMessage, ["EncodingUpgrade"]);
-        }
 
         // Normalize newlines in Replacement to match file's newline sequence
         var normalizedReplacement = Replacement ?? "";
@@ -625,13 +618,6 @@ public class UpdateMatchInFileCmdlet : TextFileCmdletBase
                 .Replace("\r\n", "\n")
                 .Replace("\r", "\n")
                 .Replace("\n", metadata.NewlineSequence);
-        }
-
-        // If Replacement contains non-ASCII chars, upgrade encoding to UTF-8
-        if (!string.IsNullOrEmpty(Replacement) &&
-            EncodingHelper.TryUpgradeEncodingIfNeeded(metadata, [Replacement], Encoding != null, out var upgradeMessage))
-        {
-            WriteInformation(upgradeMessage, ["EncodingUpgrade"]);
         }
 
         // Count occurrences

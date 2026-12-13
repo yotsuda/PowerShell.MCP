@@ -108,12 +108,6 @@ public class AddLinesToFileCmdlet : ContentAccumulatingCmdletBase
 
         string[] contentLines = TextFileUtility.ConvertToStringArray(Content);
 
-        // If Content contains non-ASCII chars, upgrade encoding to UTF-8
-        if (TextFileUtility.TryUpgradeEncodingIfNeeded(metadata, contentLines, Encoding != null, out var upgradeMessage))
-        {
-            WriteInformation(upgradeMessage, ["EncodingUpgrade"]);
-        }
-
         // If no LineNumber specified, append to end (common for new/existing)
         int insertAt;
         bool effectiveAtEnd;
@@ -407,7 +401,7 @@ public class AddLinesToFileCmdlet : ContentAccumulatingCmdletBase
                             }
                             catch (Exception ex)
                             {
-                                WriteError(new ErrorRecord(ex, "AddLineFailed", ErrorCategory.WriteError, rPath));
+                                WriteError(new ErrorRecord(EncodingHelper.Explain(ex, rPath), "AddLineFailed", ErrorCategory.WriteError, rPath));
                             }
                         }
                         continue;
@@ -436,7 +430,7 @@ public class AddLinesToFileCmdlet : ContentAccumulatingCmdletBase
                     }
                     catch (Exception ex)
                     {
-                        WriteError(new ErrorRecord(ex, "AddLineFailed", ErrorCategory.WriteError, resolvedPath));
+                        WriteError(new ErrorRecord(EncodingHelper.Explain(ex, resolvedPath), "AddLineFailed", ErrorCategory.WriteError, resolvedPath));
                     }
                 }
             }

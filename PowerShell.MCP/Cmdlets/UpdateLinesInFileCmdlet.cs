@@ -97,12 +97,6 @@ public class UpdateLinesInFileCmdlet : ContentAccumulatingCmdletBase
 
             string[] contentLines = TextFileUtility.ConvertToStringArray(Content);
 
-            // If Content contains non-ASCII chars, upgrade encoding to UTF-8
-            if (TextFileUtility.TryUpgradeEncodingIfNeeded(metadata, contentLines, Encoding != null, out var upgradeMessage))
-            {
-                WriteInformation(upgradeMessage, ["EncodingUpgrade"]);
-            }
-
             var (startLine, endLine) = TextFileUtility.ParseLineRange(LineRange);
             bool isFullFileReplace = LineRange == null;
 
@@ -130,7 +124,7 @@ public class UpdateLinesInFileCmdlet : ContentAccumulatingCmdletBase
         catch (Exception ex)
         {
             string errorId = fileExists ? "SetFailed" : "CreateFailed";
-            WriteError(new ErrorRecord(ex, errorId, ErrorCategory.WriteError, resolvedPath));
+            WriteError(new ErrorRecord(EncodingHelper.Explain(ex, resolvedPath), errorId, ErrorCategory.WriteError, resolvedPath));
         }
     }
 
@@ -198,7 +192,7 @@ public class UpdateLinesInFileCmdlet : ContentAccumulatingCmdletBase
                 {
                     WriteObject(AnsiColors.Header(displayPath));
                     headerShown = true;
-                    foreach (var line in File.ReadLines(resolvedPath, metadata.Encoding))
+                    foreach (var line in File.ReadLines(resolvedPath, EncodingHelper.Lenient(metadata.Encoding)))
                     {
                         linesRemoved++;
                         WriteObject($"   : {AnsiColors.Deleted(line)}");
