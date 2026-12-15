@@ -299,6 +299,26 @@ Describe "Add-ClaudeDesktopEntry" {
             $config.mcpServers.pwsh.command | Should -BeExactly 'C:\NEW\PowerShell.MCP.Proxy.exe'
         }
 
+        It "keeps the args and env of the one it migrates, and says the consoles are now per conversation" {
+            Set-Config @{
+                mcpServers = @{ PowerShell = @{
+                    command = 'C:\OLD\PowerShell.MCP.Proxy.exe'
+                    args    = @('--no-profile')
+                    env     = @{ POWERSHELL_MCP_TIMEOUT_CEILING = '600' }
+                } }
+            }
+
+            $output = Add-ClaudeDesktopEntry 6>&1 | Out-String
+
+            $entry = (Get-Config).mcpServers.pwsh
+            $entry.command | Should -BeExactly 'C:\NEW\PowerShell.MCP.Proxy.exe'
+            $entry.args | Should -Contain '--no-profile'
+            $entry.args | Should -Contain '--require-agent-id'
+            $entry.env.POWERSHELL_MCP_TIMEOUT_CEILING | Should -BeExactly '600'
+            $output | Should -Match "Updated 'pwsh'"
+            $output | Should -Match 'Each conversation now gets its own consoles'
+        }
+
         It "leaves someone else's PowerShell server alone" {
             Set-Config @{
                 mcpServers = @{ PowerShell = @{ command = 'C:\Other\some-other-server.exe' } }

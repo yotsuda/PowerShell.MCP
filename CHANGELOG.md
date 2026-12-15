@@ -33,6 +33,7 @@ sections at the TOP of the file; keep older sections for history.
 
 ## Bug Fixes
 - **A console `close_console` closes no longer leaves its window open in Windows Terminal.** The console was ended with exit code -1, and Windows Terminal keeps the tab of a process that exits with anything but 0, showing "[process exited with code 4294967295 (0xffffffff)]". It is now ended with exit code 0, as a console that closes itself when idle already was.
+- **`Add-PwshMcp ClaudeDesktop` keeps the `args` and `env` of an old `PowerShell` entry it renames to `pwsh`,** and tells its user, as it tells the user of a `pwsh` entry, that each conversation now gets its own consoles and how to keep them shared. It used to start the renamed entry afresh, without either.
 - **System.Text.Json 10.0.16 in the proxy.** ModelContextProtocol 1.1.0 brings System.Text.Json 10.0.3, which has two high-severity denial-of-service vulnerabilities (CVE-2026-128145, CVE-2026-136570). The proxy now references 10.0.16, where both are fixed.
 - **On Linux and macOS, the file cmdlets no longer overwrite a read-only file, and keep the file's permissions.** `Add-LinesToFile`, `Update-LinesInFile`, `Update-MatchInFile` and `Remove-LinesFromFile` write a new file and swap it in, which on these systems ignores the file's own permissions: they changed a read-only file, and left an edited file with default permissions, so a script lost its execute bit. They now refuse a file you cannot write, as on Windows, and keep its permissions.
 

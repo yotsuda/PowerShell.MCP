@@ -212,10 +212,13 @@ function Add-ClaudeDesktopEntry {
     }
     $servers = $config['mcpServers']
 
-    # Migrate legacy "PowerShell" entry if it points to PowerShell.MCP.Proxy
+    # Migrate legacy "PowerShell" entry if it points to PowerShell.MCP.Proxy.
+    # With no "pwsh" entry beside it, it becomes the "pwsh" entry, keeping its
+    # "args" and "env" as an update of "pwsh" would.
     $legacyEntry = $servers[$legacyName]
     if ($legacyEntry -is [System.Collections.IDictionary] -and $legacyEntry['command'] -match 'PowerShell\.MCP\.Proxy') {
         $servers.Remove($legacyName)
+        if (-not $servers.Contains($serverName)) { $servers[$serverName] = $legacyEntry }
         Write-Host "Removed legacy '$legacyName' entry." -ForegroundColor DarkYellow
     }
 
