@@ -335,6 +335,37 @@ public class TextFileUtilityTests
         }
     }
 
+    [Theory]
+    [InlineData(1200, true)]   // UTF-16 LE: "\n" is 0A 00
+    [InlineData(1200, false)]
+    [InlineData(1201, true)]   // UTF-16 BE
+    [InlineData(1201, false)]
+    [InlineData(12000, true)]  // UTF-32 LE
+    [InlineData(12000, false)]
+    [InlineData(932, true)]    // Shift-JIS
+    [InlineData(65001, true)]
+    [InlineData(65001, false)]
+    public void DetectFileMetadata_TrailingNewline_InTheFilesEncoding(int codePage, bool trailing)
+    {
+        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+        var encoding = System.Text.Encoding.GetEncoding(codePage);
+        var tempFile = Path.GetTempFileName();
+        // "ਊ" is U+0A0A: in UTF-16 its bytes end in 0A without being a line break.
+        File.WriteAllText(tempFile, "一行目\r\n二行目 ਊ" + (trailing ? "\r\n" : ""), encoding);
+
+        try
+        {
+            var metadata = TextFileUtility.DetectFileMetadata(tempFile);
+
+            Assert.Equal(codePage, metadata.Encoding.CodePage);
+            Assert.Equal(trailing, metadata.HasTrailingNewline);
+        }
+        finally
+        {
+            File.Delete(tempFile);
+        }
+    }
+
     [Fact]
     public void DetectFileMetadata_WithoutTrailingNewline_HasTrailingNewlineIsFalse()
     {

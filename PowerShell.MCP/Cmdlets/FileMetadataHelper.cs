@@ -71,17 +71,14 @@ internal static class FileMetadataHelper
         else if (headerContent.Contains("\r"))
             newlineSequence = "\r";
 
-        // Check trailing newline from tail bytes
-        bool hasTrailingNewline = false;
-        if (tailLength > 0)
-        {
-            // Check for \r\n (0x0D 0x0A)
-            if (tailLength >= 2 && tailBytes[tailLength - 2] == 0x0D && tailBytes[tailLength - 1] == 0x0A)
-                hasTrailingNewline = true;
-            // Check for \n (0x0A) or \r (0x0D)
-            else if (tailBytes[tailLength - 1] == 0x0A || tailBytes[tailLength - 1] == 0x0D)
-                hasTrailingNewline = true;
-        }
+        // Check trailing newline from tail bytes, as the file's encoding writes
+        // \n and \r: a single 0x0A or 0x0D byte only in a one-byte-unit
+        // encoding. In UTF-16 LE "\n" is 0A 00, so the last byte is 00, and a
+        // file ending in a line break was taken for one without: every edit
+        // dropped it.
+        var tail = tailBytes.AsSpan(0, tailLength);
+        bool hasTrailingNewline =
+            tail.EndsWith(encoding.GetBytes("\n")) || tail.EndsWith(encoding.GetBytes("\r"));
 
         return (newlineSequence, hasTrailingNewline);
     }
