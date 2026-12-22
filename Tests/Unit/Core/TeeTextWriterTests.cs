@@ -116,8 +116,26 @@ public class TeeTextWriterTests
         Assert.Contains("formatted result", hostText.ToString());
     }
 
+    [Fact]
+    public void ResetProgress_CallsTheHostsInternalMethod_AndToleratesAHostWithoutIt()
+    {
+        var host = new ConsoleWritingUI(new StringWriter());
+
+        TeePSHostUserInterface.ResetProgress(host);
+        Assert.Equal(1, host.ProgressResets);
+
+        TeePSHostUserInterface.ResetProgress(new TeePSHostUserInterface(host, new StringBuilder()));
+        TeePSHostUserInterface.ResetProgress(null);
+        Assert.Equal(1, host.ProgressResets);
+    }
+
     private sealed class ConsoleWritingUI(TextWriter console) : PSHostUserInterface
     {
+        public int ProgressResets { get; private set; }
+
+        // Internal in pwsh's ConsoleHostUserInterface too.
+        internal void ResetProgress() => ProgressResets++;
+
         public override PSHostRawUserInterface RawUI => null!;
         public override string ReadLine() => "";
         public override SecureString ReadLineAsSecureString() => new();

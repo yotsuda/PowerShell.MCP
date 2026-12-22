@@ -4,6 +4,7 @@ using System.Collections.ObjectModel;
 using System.Linq;
 using System.Management.Automation;
 using System.Management.Automation.Host;
+using System.Reflection;
 using System.Security;
 using System.Text;
 
@@ -131,6 +132,30 @@ public sealed class TeePSHostUserInterface : PSHostUserInterface
     public override void WriteVerboseLine(string message) { using (TeeTextWriter.Suppress()) _inner.WriteVerboseLine(message); RunningOutput.AppendLine("VERBOSE: " + message); }
     public override void WriteWarningLine(string message) { using (TeeTextWriter.Suppress()) _inner.WriteWarningLine(message); RunningOutput.AppendLine("WARNING: " + message); }
     public override void WriteProgress(long sourceId, ProgressRecord record) { using (TeeTextWriter.Suppress()) _inner.WriteProgress(sourceId, record); }
+
+    /// <summary>
+    /// Takes down the progress bar a command left on the console. pwsh's
+    /// console host does this itself when a command typed at its prompt ends
+    /// (<c>ConsoleHostUserInterface.ResetProgress</c>), but a command the
+    /// engine runs from its timer never gets there. A record not followed by
+    /// a completed one, as after a cancel, then kept its bar for good, and
+    /// the host erased and redrew it around every later write, leaving blank
+    /// lines and pieces of the bar after the next prompt (#69). The method is
+    /// internal, so it is called by reflection; a host without it is left alone.
+    /// </summary>
+    public static void ResetProgress(PSHostUserInterface? hostUI)
+    {
+        try
+        {
+            hostUI?.GetType()
+                .GetMethod("ResetProgress", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, Type.EmptyTypes)
+                ?.Invoke(hostUI, null);
+        }
+        catch
+        {
+            // Cosmetic: never let it fail the command.
+        }
+    }
 
     // Interactive prompts: pure passthrough so a human at the visible
     // terminal can answer. Each one first signals "awaiting input" so the

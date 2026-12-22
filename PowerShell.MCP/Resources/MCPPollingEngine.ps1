@@ -814,6 +814,10 @@ if (-not (Test-Path Variable:global:McpTimer)) {
                     # Restore host UI's external writer if we swapped.
                     if ($null -ne $origExternalUI -and $null -ne $externalUIField) {
                         try { $externalUIField.SetValue($uiSwapper, $origExternalUI) } catch { }
+                        # Take down the progress bar the command left (#69).
+                        # In finally, so that a cancelled command's goes too,
+                        # and before the prompt is drawn.
+                        [PowerShell.MCP.Services.TeePSHostUserInterface]::ResetProgress($origExternalUI)
                     }
                     # Stamp COMPLETION as activity, not just dispatch. The request
                     # side stamps when the command arrives; without this a command
