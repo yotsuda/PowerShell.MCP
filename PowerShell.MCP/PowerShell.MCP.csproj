@@ -40,9 +40,13 @@
   </ItemGroup>
 
   <!-- Copy only Ude.NetStandard.dll to the output directory -->
+  <PropertyGroup>
+    <!-- NuGetPackageRoot comes with or without a trailing slash, depending on the restore. -->
+    <UdeDllPath>$([MSBuild]::EnsureTrailingSlash('$(NuGetPackageRoot)'))ude.netstandard\1.2.0\lib\netstandard2.0\Ude.NetStandard.dll</UdeDllPath>
+  </PropertyGroup>
   <Target Name="CopyUdeNetStandard" AfterTargets="Build">
     <ItemGroup>
-      <UdeDll Include="$(NuGetPackageRoot)ude.netstandard\1.2.0\lib\netstandard2.0\Ude.NetStandard.dll" Condition="Exists('$(NuGetPackageRoot)ude.netstandard\1.2.0\lib\netstandard2.0\Ude.NetStandard.dll')" />
+      <UdeDll Include="$(UdeDllPath)" Condition="Exists('$(UdeDllPath)')" />
     </ItemGroup>
     <Copy SourceFiles="@(UdeDll)" DestinationFolder="$(OutputPath)" SkipUnchangedFiles="true" Condition="'@(UdeDll)' != ''" />
     <Message Text="Copied Ude.NetStandard.dll to output directory" Importance="High" Condition="'@(UdeDll)' != ''" />
