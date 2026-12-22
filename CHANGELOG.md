@@ -17,6 +17,14 @@ without a matching section here fails the workflow on purpose. Add new version
 sections at the TOP of the file; keep older sections for history.
 -->
 
+# Version: 1.19.0
+
+## Improvements
+- **A command's progress bar shows in the AI client.** While `execute_command` or `wait_for_completion` waits for a command that uses `Write-Progress`, as many cmdlets do, the client gets its activity, status and percentage as MCP progress notifications, about once a second, if it asks for them, as Claude Code does. The bar in the console stays as it was. Bars that programs such as git or npm draw themselves, and those of commands on remote consoles, are not passed on.
+
+## Bug Fixes
+- **A command's progress bar no longer stays on the console after the command ends** ([#69](https://github.com/yotsuda/PowerShell.MCP/issues/69)). When a command run by the AI left a `Write-Progress` bar open, as a cancelled command does, PowerShell kept redrawing it around everything written later, which left blank lines between the output of later commands and pieces of the bar after the next prompt. The bar is now removed when the command ends, before the prompt is drawn, as PowerShell does for a command typed at its prompt.
+
 # Version: 1.18.0
 
 ## Highlights
