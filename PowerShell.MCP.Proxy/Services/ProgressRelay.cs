@@ -26,6 +26,9 @@ public sealed class ProgressRelay
     // enough to stay below the next real percentage.
     private const float Step = 0.001f;
 
+    // Sent in place of a bar that went away while the command goes on.
+    internal const string Running = "Running...";
+
     internal readonly record struct Bar(int? Percent, string Message);
 
     private readonly Func<ProgressNotificationValue, Task> _send;
@@ -83,9 +86,14 @@ public sealed class ProgressRelay
             while (true)
             {
                 await Task.Delay(_interval, cancellationToken);
-                var bar = await _read(pid, cancellationToken);
+                Bar? bar;
+                try { bar = await _read(pid, cancellationToken); }
+                catch (Exception) when (!cancellationToken.IsCancellationRequested)
+                {
+                    continue; // busy with another reader, or the console is gone: not the end of the bar
+                }
                 cancellationToken.ThrowIfCancellationRequested();
-                if (bar is { } b && Next(b) is { } value) await _send(value);
+                if (Next(bar) is { } value) await _send(value);
             }
         }
         catch (OperationCanceledException) { }
@@ -101,11 +109,18 @@ public sealed class ProgressRelay
     /// every value above the one before, but a bar may start over (the next
     /// activity) or have no percentage: then only the text goes out, with the
     /// percentage in it if there is one, and no total.
+    /// <para>
+    /// MCP has no way to take progress back, and a client keeps showing the
+    /// last text until the call ends. So when the bar goes away, Running takes
+    /// its place. An empty text would not do: Claude Code then shows the bare
+    /// value ("Processing... 100.005", or "16%" with a total).
+    /// </para>
     /// </summary>
-    internal ProgressNotificationValue? Next(Bar bar)
+    internal ProgressNotificationValue? Next(Bar? current)
     {
-        if (bar == _lastBar) return null;
-        _lastBar = bar;
+        if (current == _lastBar) return null;
+        _lastBar = current;
+        var bar = current ?? new Bar(null, Running);
 
         if (bar.Percent is int percent && percent > _last)
         {
@@ -125,25 +140,18 @@ public sealed class ProgressRelay
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(ReadTimeout);
-        try
-        {
-            using var pipe = new NamedPipeClientStream(".",
-                ConsoleSessionManager.StatusPipeNameFor(ConsoleSessionManager.DefaultPipeName, pid),
-                PipeDirection.InOut, PipeOptions.Asynchronous);
-            await pipe.ConnectAsync(timeout.Token);
+        using var pipe = new NamedPipeClientStream(".",
+            ConsoleSessionManager.StatusPipeNameFor(ConsoleSessionManager.DefaultPipeName, pid),
+            PipeDirection.InOut, PipeOptions.Asynchronous);
+        await pipe.ConnectAsync(timeout.Token);
 
-            var length = new byte[4];
-            await pipe.ReadExactlyAsync(length, timeout.Token);
-            var size = BitConverter.ToInt32(length);
-            if (size is <= 0 or > 64 * 1024) return null;
-            var message = new byte[size];
-            await pipe.ReadExactlyAsync(message, timeout.Token);
-            return Parse(message);
-        }
-        catch (Exception) when (!cancellationToken.IsCancellationRequested)
-        {
-            return null; // busy with another reader, or the console is gone
-        }
+        var length = new byte[4];
+        await pipe.ReadExactlyAsync(length, timeout.Token);
+        var size = BitConverter.ToInt32(length);
+        if (size is <= 0 or > 64 * 1024) throw new InvalidDataException($"Status message of {size} bytes.");
+        var message = new byte[size];
+        await pipe.ReadExactlyAsync(message, timeout.Token);
+        return Parse(message);
     }
 
     /// <summary>The bar in a status message; null when no command has one open.</summary>

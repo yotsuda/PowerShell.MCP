@@ -22,13 +22,53 @@ public class ProgressRelayTests
     public void ValuesAlwaysGrow_AndABarThatStartsOverGoesOutAsText()
     {
         var relay = new ProgressRelay(_ => Task.CompletedTask);
-        var sent = new[] { Bar(0, "a"), Bar(50, "a"), Bar(50, "a"), Bar(10, "b"), Bar(null, "c"), Bar(60, "b") }
+        var sent = new ProgressRelay.Bar?[] { Bar(0, "a"), Bar(50, "a"), Bar(50, "a"), Bar(10, "b"), Bar(null, "c"), Bar(60, "b") }
             .Select(relay.Next).OfType<ProgressNotificationValue>().ToList();
 
         // The unchanged bar is not sent again.
         Assert.Equal(new[] { "a", "a", "b (10%)", "c", "b" }, sent.Select(v => v.Message));
         Assert.Equal(new float?[] { 100, 100, null, null, 100 }, sent.Select(v => (float?)v.Total));
         for (var i = 1; i < sent.Count; i++) Assert.True(sent[i].Progress > sent[i - 1].Progress);
+    }
+
+    [Fact]
+    public void ABarThatGoesAway_IsReplacedOnce_AndCanComeBack()
+    {
+        var relay = new ProgressRelay(_ => Task.CompletedTask);
+        Assert.Null(relay.Next(null)); // no bar yet: nothing to replace
+
+        var sent = new ProgressRelay.Bar?[] { Bar(100, "a"), null, null, Bar(100, "a") }
+            .Select(relay.Next).OfType<ProgressNotificationValue>().ToList();
+
+        Assert.Equal(new[] { "a", ProgressRelay.Running, "a (100%)" }, sent.Select(v => v.Message));
+        Assert.Null(sent[1].Total);
+        for (var i = 1; i < sent.Count; i++) Assert.True(sent[i].Progress > sent[i - 1].Progress);
+    }
+
+    [Fact]
+    public async Task AFailedRead_IsNotTheEndOfTheBar()
+    {
+        var sent = new List<string?>();
+        var reads = 0;
+        var done = new TaskCompletionSource();
+        var relay = new ProgressRelay(
+            v => { sent.Add(v.Message); return Task.CompletedTask; },
+            (_, _) =>
+            {
+                switch (++reads)
+                {
+                    case 1: return Task.FromResult<ProgressRelay.Bar?>(Bar(10, "a"));
+                    case 2: throw new TimeoutException();
+                    case 3: return Task.FromResult<ProgressRelay.Bar?>(Bar(20, "a"));
+                    default: done.TrySetResult(); return Task.FromResult<ProgressRelay.Bar?>(Bar(20, "a"));
+                }
+            },
+            TimeSpan.FromMilliseconds(5));
+
+        await using (relay.Follow(ConsoleSessionManager.GetPipeNameForPids(1, "default", 1234), CancellationToken.None))
+            await done.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(new[] { "a", "a" }, sent);
     }
 
     [Fact]
