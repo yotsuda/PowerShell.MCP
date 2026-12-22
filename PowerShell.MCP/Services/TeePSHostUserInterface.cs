@@ -131,7 +131,7 @@ public sealed class TeePSHostUserInterface : PSHostUserInterface
     public override void WriteDebugLine(string message) { using (TeeTextWriter.Suppress()) _inner.WriteDebugLine(message); RunningOutput.AppendLine("DEBUG: " + message); }
     public override void WriteVerboseLine(string message) { using (TeeTextWriter.Suppress()) _inner.WriteVerboseLine(message); RunningOutput.AppendLine("VERBOSE: " + message); }
     public override void WriteWarningLine(string message) { using (TeeTextWriter.Suppress()) _inner.WriteWarningLine(message); RunningOutput.AppendLine("WARNING: " + message); }
-    public override void WriteProgress(long sourceId, ProgressRecord record) { using (TeeTextWriter.Suppress()) _inner.WriteProgress(sourceId, record); }
+    public override void WriteProgress(long sourceId, ProgressRecord record) { using (TeeTextWriter.Suppress()) _inner.WriteProgress(sourceId, record); RunningProgress.Update(sourceId, record); }
 
     /// <summary>
     /// Takes down the progress bar a command left on the console. pwsh's

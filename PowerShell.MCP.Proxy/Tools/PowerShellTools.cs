@@ -1,3 +1,4 @@
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using System.ComponentModel;
 using System.Linq;
@@ -730,6 +731,7 @@ Rare: git, node, npm, python, dotnet, curl, ssh are unaffected; programs that pr
         string? agent_id = null,
         [Description("Set to true if you are a sub-agent. A unique agent_id will be allocated and returned in the response. Use that agent_id for all subsequent tool calls.")]
         bool is_subagent = false,
+        RequestContext<CallToolRequestParams>? request = null,
         CancellationToken cancellationToken = default)
     {
         // How long we may block before the DLL has to hand back a timeout
@@ -756,7 +758,8 @@ Rare: git, node, npm, python, dotnet, curl, ssh are unaffected; programs that pr
         var callClock = System.Diagnostics.Stopwatch.StartNew();
         var response = await ExecuteCommandCore(
             powerShellService, pipeDiscoveryService, pipeline, timeout_seconds,
-            variables, agent_id, is_subagent, agentIdBox, callClock, cancellationToken);
+            variables, agent_id, is_subagent, agentIdBox, callClock, cancellationToken,
+            progress: ProgressRelay.For(mcpServer, request?.Params?.ProgressToken));
         return await StashIfCancelledAsync(powerShellService, agentIdBox.Value, response, cancellationToken);
     }
 
@@ -793,7 +796,8 @@ Rare: git, node, npm, python, dotnet, curl, ssh are unaffected; programs that pr
         System.Diagnostics.Stopwatch callClock,
         CancellationToken cancellationToken,
         CallOutcome? outcome = null,
-        bool autoRouteRetry = false)
+        bool autoRouteRetry = false,
+        ProgressRelay? progress = null)
     {
         // Clamp to the ceiling in force for the connected client (see
         // TimeoutCeiling): blocking past what the client will wait for turns
@@ -1008,7 +1012,9 @@ Rare: git, node, npm, python, dotnet, curl, ssh are unaffected; programs that pr
             // Charge the console work already done against the ceiling, so a
             // cold spawn cannot push the response past the client's timeout.
             timeout_seconds = TimeoutCeiling.RemainingFor(timeout_seconds, callClock.Elapsed);
-            var result = await powerShellService.ExecuteCommandToPipeAsync(readyPipeName, pipeline, parsedVariables, timeout_seconds, cancellationToken);
+            string result;
+            await using (progress?.Follow(readyPipeName, cancellationToken))
+                result = await powerShellService.ExecuteCommandToPipeAsync(readyPipeName, pipeline, parsedVariables, timeout_seconds, cancellationToken);
             // Parse response: header JSON (first line) + "\n\n" + body
             var separatorIndex = result.IndexOf("\n\n");
             var jsonHeader = separatorIndex >= 0 ? result.Substring(0, separatorIndex) : result;
@@ -1104,7 +1110,8 @@ Rare: git, node, npm, python, dotnet, curl, ssh are unaffected; programs that pr
                                         callClock: callClock,
                                         cancellationToken: cancellationToken,
                                         outcome: retryOutcome,
-                                        autoRouteRetry: true);
+                                        autoRouteRetry: true,
+                                        progress: progress);
                                     if (outcome != null && retryOutcome.NotExecuted) outcome.NotExecuted = true;
 
                                     // Surface the auto-route notice + closed-console
@@ -1326,6 +1333,7 @@ Rare: git, node, npm, python, dotnet, curl, ssh are unaffected; programs that pr
         string? agent_id = null,
         [Description("Set to true if you are a sub-agent. A unique agent_id will be allocated and returned in the response. Use that agent_id for all subsequent tool calls.")]
         bool is_subagent = false,
+        RequestContext<CallToolRequestParams>? request = null,
         CancellationToken cancellationToken = default)
     {
         TimeoutCeiling.ObserveClient(mcpServer?.ClientInfo?.Name, mcpServer?.ClientInfo?.Version);
@@ -1334,7 +1342,8 @@ Rare: git, node, npm, python, dotnet, curl, ssh are unaffected; programs that pr
         // drain caches, so a response the client no longer listens for takes
         // the drained output down with it.
         var response = await WaitForCompletionCore(
-            powerShellService, pipeDiscoveryService, timeout_seconds, agent_id, is_subagent, cancellationToken);
+            powerShellService, pipeDiscoveryService, timeout_seconds, agent_id, is_subagent,
+            ProgressRelay.For(mcpServer, request?.Params?.ProgressToken), cancellationToken);
         return await StashIfCancelledAsync(
             powerShellService,
             string.IsNullOrEmpty(agent_id) ? "default" : agent_id,
@@ -1348,6 +1357,7 @@ Rare: git, node, npm, python, dotnet, curl, ssh are unaffected; programs that pr
         int timeout_seconds,
         string? agent_id,
         bool is_subagent,
+        ProgressRelay? progress,
         CancellationToken cancellationToken)
     {
         var sessionManager = ConsoleSessionManager.Instance;
@@ -1449,6 +1459,10 @@ Rare: git, node, npm, python, dotnet, curl, ssh are unaffected; programs that pr
             return await CollectWaitResponseAsync(pipeDiscoveryService, agentId, closedConsoleMessages, cancellationToken);
         }
 
+
+        // The progress bar of the console waited for. Not with several: their
+        // bars would alternate in the one line the client shows.
+        await using var following = busyPipes.Count == 1 ? progress?.Follow(busyPipes[0], cancellationToken) : null;
 
         // Poll only the busy pipes until timeout or completion/dead
         while (DateTime.UtcNow < endTime)

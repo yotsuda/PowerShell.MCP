@@ -705,7 +705,11 @@ if (-not (Test-Path Variable:global:McpTimer)) {
                 # What the command shows from here on, for close_console to
                 # return if it ends the console before the command finishes
                 # (#61). Not for the silent probes, which show nothing.
-                if (-not $Silent) { [PowerShell.MCP.Services.RunningOutput]::Begin() }
+                if (-not $Silent) {
+                    [PowerShell.MCP.Services.RunningOutput]::Begin()
+                    # Its progress bar, for the proxy to pass on to the client.
+                    [PowerShell.MCP.Services.RunningProgress]::Begin()
+                }
 
                 $origOut = [Console]::Out
                 $origErr = [Console]::Error
@@ -809,6 +813,7 @@ if (-not (Test-Path Variable:global:McpTimer)) {
                 }
                 finally {
                     [PowerShell.MCP.Services.RunningOutput]::End()
+                    [PowerShell.MCP.Services.RunningProgress]::End()
                     [Console]::SetOut($origOut)
                     [Console]::SetError($origErr)
                     # Restore host UI's external writer if we swapped.

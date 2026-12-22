@@ -82,7 +82,7 @@ public class RunningOutputTests : IDisposable
         Assert.Equal("(earlier output not shown)\nshort", RunningOutput.Shorten("short", dropped: true));
     }
 
-    private sealed class SilentUI : System.Management.Automation.Host.PSHostUserInterface
+    internal sealed class SilentUI : System.Management.Automation.Host.PSHostUserInterface
     {
         public override System.Management.Automation.Host.PSHostRawUserInterface RawUI => null!;
         public override string ReadLine() => "";

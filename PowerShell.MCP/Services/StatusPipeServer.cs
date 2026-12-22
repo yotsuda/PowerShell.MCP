@@ -115,7 +115,18 @@ internal static class ConsoleObservation
         }
 
         Describe(state, info);
+        AddProgress(info);
         return JsonSerializer.Serialize(info);
+    }
+
+    /// <summary>
+    /// The progress bar the running AI command shows, if any. The proxy reads
+    /// it here (ProgressRelay.Parse) to send MCP progress notifications.
+    /// </summary>
+    internal static void AddProgress(IDictionary<string, object?> info)
+    {
+        if (RunningProgress.Snapshot() is { } progress)
+            info["progress"] = new Dictionary<string, object?> { ["percent"] = progress.Percent, ["message"] = progress.Message };
     }
 
     /// <summary>Adds status, pipeline, duration and note for a console state other than Remote.</summary>
