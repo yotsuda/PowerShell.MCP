@@ -48,6 +48,16 @@ An ordinary terminal never shows this, because there the prompt's read has
 already completed before the command runs: a command typed by a human ran
 LilyPond in 1.5s, 3 times out of 3.
 
+### PowerShell's own prompts
+
+The same outstanding read took one key of the answer to a prompt of the command
+itself (`Read-Host`, `Get-Credential`, a choice). That case **is fixed**, in
+`Services/ConsolePromptInput.cs`: right before the prompt reads, PSReadLine's
+read is given one F24 key-down, which has no character and does nothing.
+PSReadLine asks for its next key only after its main thread has handled this
+one, so nothing is outstanding until the command ends. This is not *Rejected 4*:
+one record, at a moment the command itself is about to read.
+
 ### Reproducing it
 
 In any console, hold a blocking console read from a second process, then start

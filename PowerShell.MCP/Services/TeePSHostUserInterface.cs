@@ -89,14 +89,14 @@ public sealed class TeePSHostUserInterface : PSHostUserInterface
     public override string ReadLine()
     {
         PowerShellCommunication.SignalAwaitingInput("Read-Host");
-        try { using (TeeTextWriter.Suppress()) return _inner.ReadLine(); }
+        try { using (ConsolePromptInput.Take()) using (TeeTextWriter.Suppress()) return _inner.ReadLine(); }
         finally { PowerShellCommunication.ClearAwaitingInput(); }
     }
 
     public override SecureString ReadLineAsSecureString()
     {
         PowerShellCommunication.SignalAwaitingInput("Read-Host (secure)");
-        try { using (TeeTextWriter.Suppress()) return _inner.ReadLineAsSecureString(); }
+        try { using (ConsolePromptInput.Take()) using (TeeTextWriter.Suppress()) return _inner.ReadLineAsSecureString(); }
         finally { PowerShellCommunication.ClearAwaitingInput(); }
     }
 
@@ -165,28 +165,28 @@ public sealed class TeePSHostUserInterface : PSHostUserInterface
     {
         var fields = descriptions is null ? "" : string.Join(", ", descriptions.Select(d => d.Name));
         PowerShellCommunication.SignalAwaitingInput(string.IsNullOrEmpty(fields) ? "parameter prompt" : $"parameter(s): {fields}");
-        try { using (TeeTextWriter.Suppress()) return _inner.Prompt(caption, message, descriptions); }
+        try { using (ConsolePromptInput.Take()) using (TeeTextWriter.Suppress()) return _inner.Prompt(caption, message, descriptions); }
         finally { PowerShellCommunication.ClearAwaitingInput(); }
     }
 
     public override PSCredential PromptForCredential(string caption, string message, string userName, string targetName)
     {
         PowerShellCommunication.SignalAwaitingInput("credential");
-        try { using (TeeTextWriter.Suppress()) return _inner.PromptForCredential(caption, message, userName, targetName); }
+        try { using (ConsolePromptInput.Take()) using (TeeTextWriter.Suppress()) return _inner.PromptForCredential(caption, message, userName, targetName); }
         finally { PowerShellCommunication.ClearAwaitingInput(); }
     }
 
     public override PSCredential PromptForCredential(string caption, string message, string userName, string targetName, PSCredentialTypes allowedCredentialTypes, PSCredentialUIOptions options)
     {
         PowerShellCommunication.SignalAwaitingInput("credential");
-        try { using (TeeTextWriter.Suppress()) return _inner.PromptForCredential(caption, message, userName, targetName, allowedCredentialTypes, options); }
+        try { using (ConsolePromptInput.Take()) using (TeeTextWriter.Suppress()) return _inner.PromptForCredential(caption, message, userName, targetName, allowedCredentialTypes, options); }
         finally { PowerShellCommunication.ClearAwaitingInput(); }
     }
 
     public override int PromptForChoice(string caption, string message, Collection<ChoiceDescription> choices, int defaultChoice)
     {
         PowerShellCommunication.SignalAwaitingInput(string.IsNullOrEmpty(caption) ? "choice" : $"choice: {caption}");
-        try { using (TeeTextWriter.Suppress()) return _inner.PromptForChoice(caption, message, choices, defaultChoice); }
+        try { using (ConsolePromptInput.Take()) using (TeeTextWriter.Suppress()) return _inner.PromptForChoice(caption, message, choices, defaultChoice); }
         finally { PowerShellCommunication.ClearAwaitingInput(); }
     }
 }
